@@ -1,0 +1,5 @@
+<resources>
+  <style name="News" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
+    <item name="android:windowBackground">#101A21</item>
+  </style>
+</resources>

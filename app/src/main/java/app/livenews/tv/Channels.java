@@ -31,7 +31,6 @@ class Channels {
     try { use(read(c.getAssets().open("channels.json"))); } catch (Exception e) { throw new RuntimeException(e); }
     try { if (cache().exists()) useIfNewer(read(new FileInputStream(cache()))); } catch (Exception e) { cache().delete(); }
     try { if (deadFile().exists()) dead.addAll(Arrays.asList(read(new FileInputStream(deadFile())).split("\n"))); } catch (IOException e) { /* check again */ }
-    loadMine();
   }
   File cache() { return new File(context.getFilesDir(), "channels.json"); }
 
@@ -74,7 +73,7 @@ class Channels {
   /** Takes a downloaded built-in list if it is newer. */
   boolean take(String json) throws JSONException {
     if (!useIfNewer(json)) return false;
-    write(cache(), json); loaded = null; loadMine();
+    write(cache(), json);
     return true;
   }
   /** Blocking: call off the main thread. Follows redirects between http and https. */
@@ -103,28 +102,37 @@ class Channels {
     return r;
   }
   File copy(String address) { return new File(context.getFilesDir(), "list-" + Integer.toHexString(address.hashCode()) + ".m3u"); }
-  /** The channels, links and unplayable web pages in the text; adds it unless there are no channels. */
-  int[] addPlaylist(String address, String text) {
+  /** Blocking. The channels, links and unplayable web pages in the text; saves a copy unless there are no channels. */
+  int[] keep(String address, String text) {
     Playlist found = new Playlist().add(address, text);
-    int[] counts = {found.channels.size(), found.links, found.pages};
-    if (counts[0] == 0) return counts;
+    if (!found.channels.isEmpty()) write(copy(address), text);
+    return new int[] {found.channels.size(), found.links, found.pages};
+  }
+  void addPlaylist(String address) {
     List<String> p = playlists();
     if (!p.contains(address)) p.add(address);
     prefs.edit().putString("playlists", new JSONArray(p).toString()).apply();
-    write(copy(address), text); loaded = null; loadMine();
-    return counts;
   }
   void removePlaylist(String address) {
     List<String> p = playlists(); p.remove(address);
     prefs.edit().putString("playlists", new JSONArray(p).toString()).apply();
-    copy(address).delete(); loaded = null; loadMine();
+    copy(address).delete();
   }
+  /** False until the playlists have been read once; the built-in channels work before that. */
+  boolean ready;
   private String loaded;
-  void loadMine() {
-    StringBuilder now = new StringBuilder(playlists().toString());
+  /** Whether the files are no longer the ones that were read. */
+  boolean stale() { return !signature().equals(loaded); }
+  private String signature() {
+    StringBuilder now = new StringBuilder(playlists().toString()).append(version);
+    for (String a : playlists()) now.append(copy(a).lastModified()).append(' ');
     for (File f : files()) now.append(f.getName()).append(f.length()).append('/').append(f.lastModified());
-    if (now.toString().equals(loaded)) return;  // reading thousands of channels takes a moment
-    loaded = now.toString();
+    return now.toString();
+  }
+  static class Mine { String signature; List<Channel> channels; }
+  /** Blocking: thousands of channels take a few seconds on a TV box, so call it off the main thread. */
+  Mine readMine() {
+    Mine m = new Mine(); m.signature = signature();
     Playlist all = new Playlist();
     for (String address : playlists()) {
       try { all.add(address, read(new FileInputStream(copy(address)))); } catch (IOException e) { /* its saved copy is gone: Settings can fetch it again */ }
@@ -134,9 +142,36 @@ class Channels {
     }
     Set<String> names = new HashSet<>();
     for (Channel c : built) names.add(c.name);
-    mine = all.finish(names);
+    m.channels = sorted(all.finish(names));
+    return m;
+  }
+  void use(Mine m) {
+    mine = m.channels; loaded = m.signature; ready = true;
     if (!categories().containsKey(category())) setCategory("");
-    sortMine();
+  }
+  /** The channel from a playlist that was on last, kept by itself so that it can start before the playlist is read. */
+  void remember(Channel c) {
+    try {
+      JSONObject o = new JSONObject().put("name", c.name).put("about", c.about);
+      JSONArray ls = new JSONArray();
+      for (Link l : order(c)) ls.put(new JSONObject().put("url", l.url).put("name", l.name).put("height", l.height).put("headers", new JSONObject(l.headers)));
+      prefs.edit().putString("lastMine", c.group.equals(MINE) ? o.put("links", ls).toString() : "").apply();
+    } catch (JSONException e) { /* it will wait for the playlist instead */ }
+  }
+  Channel remembered(String name) {
+    try {
+      JSONObject o = new JSONObject(prefs.getString("lastMine", ""));
+      if (!o.getString("name").equals(name)) return null;
+      Channel c = new Channel(); c.name = name; c.about = o.getString("about"); c.group = MINE;
+      JSONArray ls = o.getJSONArray("links");
+      for (int i = 0; i < ls.length(); i++) {
+        JSONObject x = ls.getJSONObject(i), h = x.getJSONObject("headers"); Link l = new Link();
+        l.url = x.getString("url"); l.name = x.getString("name"); l.height = x.getInt("height");
+        for (Iterator<String> k = h.keys(); k.hasNext(); ) { String s = k.next(); l.headers.put(s, h.getString(s)); }
+        c.links.add(l);
+      }
+      return c.links.isEmpty() ? null : c;
+    } catch (JSONException e) { return null; }
   }
 
   // What the last link check found. A link that plays after all comes back off the list.
@@ -157,8 +192,8 @@ class Channels {
   // Sorting and narrowing down My links.
   String search = "";
   int sort() { return prefs.getInt("sort", 0) % SORTS.length; }
-  void nextSort() { prefs.edit().putInt("sort", (sort() + 1) % SORTS.length).apply(); sortMine(); }
-  private void sortMine() {
+  void nextSort() { prefs.edit().putInt("sort", (sort() + 1) % SORTS.length).apply(); mine = sorted(mine); }
+  private List<Channel> sorted(List<Channel> mine) {
     final int by = sort();
     final Collator abc = Collator.getInstance();
     final Map<Channel, CollationKey> keys = new HashMap<>();
@@ -169,7 +204,7 @@ class Channels {
       int d = by == 2 ? b.height() - a.height() : 0;
       return d != 0 ? d : keys.get(a).compareTo(keys.get(b));
     });
-    mine = r;
+    return r;
   }
   /** The chosen category, or "" for all of them. */
   String category() { return prefs.getString("category", ""); }
@@ -233,6 +268,7 @@ class Channels {
     LinkedHashSet<String> g = new LinkedHashSet<>();
     g.add(ALL); g.add(FAVORITES);
     for (Channel c : all()) g.add(c.group);
+    if (!ready && !(playlists().isEmpty() && files().isEmpty())) g.add(MINE);
     return new ArrayList<>(g);
   }
   /** All holds the built-in channels only: a big playlist would bury them. */

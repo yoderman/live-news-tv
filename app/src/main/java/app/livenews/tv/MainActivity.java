@@ -65,11 +65,15 @@ public class MainActivity extends Activity {
     channels = new Channels(this);
     build();
     Channel last = channels.find(channels.prefs.getString("last", ""));
+    if (last == null) last = channels.remembered(channels.prefs.getString("last", ""));
     if (last == null || channels.in("hidden", last)) last = channels.find("NBC News NOW");
     if (last == null) last = channels.built.get(0);
     group = channels.prefs.getString("view", Channels.ALL);
-    if (!channels.visible(group).contains(last)) group = Channels.ALL;
+    if (last.group.equals(Channels.MINE)) group = Channels.MINE;
+    else if (!channels.visible(group).contains(last)) group = Channels.ALL;
     now = last;
+    splash(last.name);
+    reload(null);
     refresh(false);
     offer(getIntent());
   }
@@ -83,9 +87,57 @@ public class MainActivity extends Activity {
     addNote.setText("Press Add to use this link.");
     addButton.requestFocus();
   }
-  @Override protected void onStart() { super.onStart(); channels.loadMine(); refreshNow(); tune(now, null); if (screen == Screen.SETTINGS) info.setVisibility(View.GONE); }
+  @Override protected void onStart() { super.onStart(); if (channels.ready && channels.stale()) reload(null); tune(now, null); if (screen == Screen.SETTINGS) info.setVisibility(View.GONE); }
   @Override protected void onStop() { super.onStop(); stopPlayer(); }
-  @Override protected void onDestroy() { if (check != null) check.stop(); super.onDestroy(); }
+  @Override protected void onDestroy() { if (check != null) check.stop(); if (session != null) session.release(); super.onDestroy(); }
+
+  // ---- Starting
+
+  View splash;
+  /** Up from the first moment until there is a picture, or something else to look at. */
+  void splash(String name) {
+    LinearLayout l = column(); l.setBackgroundColor(GROUND); l.setGravity(Gravity.CENTER);
+    TextView t = text("Live News", 44, LIGHT, true); t.setGravity(Gravity.CENTER); l.addView(t);
+    TextView n = text("Starting " + name, 22, SOFT, false); n.setGravity(Gravity.CENTER); n.setPadding(0, dp(8), 0, dp(24)); l.addView(n);
+    ProgressBar b = new ProgressBar(this); b.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(AMBER));
+    l.addView(b, new LinearLayout.LayoutParams(dp(44), dp(44)));
+    splash = l; root.addView(l, new FrameLayout.LayoutParams(-1, -1));
+  }
+  void unsplash() { if (splash != null) { root.removeView(splash); splash = null; } }
+
+  int reloads;
+  /** Reads the playlists again without holding anything up, then does that. */
+  void reload(final Runnable then) {
+    final int turn = ++reloads;
+    new Thread(() -> {
+      final Channels.Mine m = channels.readMine();
+      ui.post(() -> {
+        if (isDestroyed() || turn != reloads) return;
+        channels.use(m); refreshNow();
+        if (screen == Screen.PICK) { fillGroups(); markGroups(); if (group.equals(Channels.MINE)) { boolean had = channelList.hasFocus() || tools.hasFocus(); fillChannels(); if (had || getCurrentFocus() == null) focusChannel(now); } }
+        if (then != null) then.run();
+      });
+    }).start();
+  }
+
+  // ---- What the TV box is told, so that a launcher can offer the way back
+
+  android.media.session.MediaSession session;
+  void tell(boolean playing) {
+    if (session == null) {
+      if (!playing) return;
+      session = new android.media.session.MediaSession(this, "Live News");
+      session.setSessionActivity(android.app.PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), android.app.PendingIntent.FLAG_IMMUTABLE));
+      session.setCallback(new android.media.session.MediaSession.Callback() {
+        @Override public void onPause() { onStop(); }
+        @Override public void onStop() { if (small()) finish(); }
+      });
+      session.setActive(true);
+    }
+    session.setMetadata(new android.media.MediaMetadata.Builder().putString(android.media.MediaMetadata.METADATA_KEY_TITLE, now.name).build());
+    session.setPlaybackState(new android.media.session.PlaybackState.Builder().setActions(android.media.session.PlaybackState.ACTION_PAUSE | android.media.session.PlaybackState.ACTION_STOP)
+        .setState(playing ? android.media.session.PlaybackState.STATE_PLAYING : android.media.session.PlaybackState.STATE_STOPPED, 0, playing ? 1 : 0).build());
+  }
 
   // ---- Corner window
 
@@ -195,6 +247,7 @@ public class MainActivity extends Activity {
   }
 
   void show(Screen s) {
+    if (s != Screen.WATCH) unsplash();
     screen = s;
     picker.setVisibility(s == Screen.PICK || s.card() ? View.VISIBLE : View.GONE);
     card.setVisibility(s.card() ? View.VISIBLE : View.GONE);
@@ -249,7 +302,7 @@ public class MainActivity extends Activity {
     String category = channels.search.isEmpty() ? channels.category() : "";
     filterButton.setText((category.isEmpty() ? "All" : category) + "  ·  " + String.format(Locale.US, "%,d", listed.size()));
     listNote.setVisibility(listed.isEmpty() ? View.VISIBLE : View.GONE);
-    listNote.setText(group.equals(Channels.FAVORITES) ? "No favorites yet. Hold OK on a channel to add it."
+    listNote.setText(mine && !channels.ready ? "Reading your playlist…" : group.equals(Channels.FAVORITES) ? "No favorites yet. Hold OK on a channel to add it."
         : mine && !channels.search.isEmpty() ? "No channel names match that search." : "Every channel here is hidden. Settings can bring them back.");
     View g = groupView();
     if (g != null) searchButton.setNextFocusLeftId(g.getId());
@@ -441,13 +494,13 @@ public class MainActivity extends Activity {
     l.addView(add);
     addNote = text("", 16, AMBER, false); addNote.setPadding(dp(2), dp(6), 0, dp(6)); l.addView(addNote);
     for (final String p : channels.playlists())
-      item(l, p, "Remove", () -> { channels.removePlaylist(p); refreshNow(); openSettings(); });
+      item(l, p, "Remove", () -> { channels.removePlaylist(p); reload(() -> { if (screen == Screen.SETTINGS) openSettings(); }); });
 
     for (final java.io.File file : channels.files()) {
       int n = Channels.count(file);
       item(l, file.getName() + "   ·   " + (n == 0 ? "no channels found" : n + (n == 1 ? " channel" : " channels")), "Remove", () -> {
         if (!file.delete()) Toast.makeText(this, "Couldn’t remove that file.", Toast.LENGTH_LONG).show();
-        channels.loadMine(); refreshNow(); openSettings();
+        reload(() -> { if (screen == Screen.SETTINGS) openSettings(); });
       });
     }
 
@@ -561,22 +614,22 @@ public class MainActivity extends Activity {
     new Thread(() -> {
       String text = null, why = null;
       try { text = Channels.fetch(u); } catch (Exception e) { why = e.getMessage(); }
-      final String got = text, wrong = why;
+      final String wrong = why;
+      final int[] found = text == null ? new int[] {-1, 0, 0} : channels.keep(u, text);
       ui.post(() -> {
         if (isDestroyed()) return;
-        int[] found = got == null ? new int[] {-1, 0, 0} : channels.addPlaylist(u, got);
         int n = found[0];
-        if (n > 0) refreshNow();
-        if (screen == Screen.SETTINGS && n > 0) openSettings();
-        String say = n > 0 ? String.format(Locale.US, "Added %,d %s", n, n == 1 ? "channel" : "channels")
+        final String say = n > 0 ? String.format(Locale.US, "Added %,d %s", n, n == 1 ? "channel" : "channels")
             + (found[1] > n ? String.format(Locale.US, " with %,d links", found[1]) : "") + (found[2] > 0 ? String.format(Locale.US, ". Left out %,d YouTube or Twitch pages", found[2]) : "") + ". Find " + (n == 1 ? "it" : "them") + " under My links."
             : n == 0 ? "That link opened, but it isn’t an .m3u playlist or stream." : "Couldn’t open that link: " + wrong + ".";
-        if (screen == Screen.SETTINGS) addNote.setText(say); else Toast.makeText(this, say, Toast.LENGTH_LONG).show();
+        Runnable tell = () -> { if (screen == Screen.SETTINGS) { if (n > 0) openSettings(); addNote.setText(say); } else Toast.makeText(this, say, Toast.LENGTH_LONG).show(); };
+        if (n > 0) { channels.addPlaylist(u); reload(tell); } else tell.run();
       });
     }).start();
   }
   /** After the list changes, point at the new copy of the current channel. */
   void refreshNow() {
+    if (!channels.ready) return;
     Channel c = channels.find(now.name);
     if (c != null) now = c; else { now = channels.built.get(0); group = Channels.ALL; if (player != null) tune(now, null); }
     if (!channels.groups().contains(group)) group = Channels.ALL;
@@ -588,15 +641,15 @@ public class MainActivity extends Activity {
     new Thread(() -> {
       String json = null; final Map<String, String> fresh = new HashMap<>();
       try { json = Channels.fetch(Channels.REMOTE); } catch (Exception e) { json = null; }
-      for (String p : own) try { fresh.put(p, Channels.fetch(p)); } catch (Exception e) { /* keep the saved copy */ }
+      for (String p : own) try { if (channels.keep(p, Channels.fetch(p))[0] > 0) fresh.put(p, p); } catch (Exception e) { /* keep the saved copy */ }
       final String got = json;
       ui.post(() -> {
         if (isDestroyed()) return;
         boolean newer = false, bad = got == null;
         try { newer = got != null && channels.take(got); } catch (Exception e) { bad = true; }
-        for (Map.Entry<String, String> e : fresh.entrySet()) if (channels.playlists().contains(e.getKey())) channels.addPlaylist(e.getKey(), e.getValue());
+        final boolean reread = newer || !fresh.isEmpty();
         if (!bad) channels.prefs.edit().putLong("checked", System.currentTimeMillis()).apply();
-        refreshNow();
+        if (reread) reload(null);
         if (asked) Toast.makeText(this, bad ? "Couldn’t reach the link list. Try again later." : newer ? "Links updated." : "Links are already up to date.", Toast.LENGTH_LONG).show();
       });
     }).start();
@@ -658,7 +711,7 @@ public class MainActivity extends Activity {
     p.addListener(new Player.Listener() {
       @Override public void onRenderedFirstFrame() {
         if (p != player || started) return;
-        started = true; playingSince = SystemClock.elapsedRealtime();
+        started = true; playingSince = SystemClock.elapsedRealtime(); unsplash(); channels.remember(now); tell(true);
         status.setVisibility(View.GONE); channels.worked(now, l);
       }
       @Override public void onPlayWhenReadyChanged(boolean play, int why) {  // another app started playing something
@@ -708,6 +761,7 @@ public class MainActivity extends Activity {
   }
   void stopPlayer() {
     ui.removeCallbacks(watchdog);
+    if (player != null) tell(false);
     if (player != null) { ExoPlayer p = player; player = null; video.setPlayer(null); p.release(); }
   }
   void fail() {
