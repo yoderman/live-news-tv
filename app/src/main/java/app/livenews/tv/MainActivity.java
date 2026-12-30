@@ -1,0 +1,538 @@
+package app.livenews.tv;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.net.*;
+import android.os.*;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.text.format.DateFormat;
+import android.view.*;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.*;
+import androidx.annotation.OptIn;
+import androidx.media3.common.*;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.*;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.ui.PlayerView;
+import app.livenews.tv.Channels.Channel;
+import app.livenews.tv.Channels.Link;
+import java.util.*;
+
+@OptIn(markerClass = UnstableApi.class)
+public class MainActivity extends Activity {
+  static final String UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+  static final int GROUND = 0xFF101A21, ROW = 0xFF1A2831, BUTTON = 0xFF22333F, GROUP = 0xFF2C414F, LIGHT = 0xFFF3F6F8, SOFT = 0xFFC3CFD7, AMBER = 0xFFFFC45C;
+  static final long START_LIMIT = 10_000, STALL_LIMIT = 12_000, STEADY = 60_000;
+  enum Screen { WATCH, PICK, MENU, LINKS, FAIL, SETTINGS }
+
+  final Handler ui = new Handler(Looper.getMainLooper());
+  Channels channels;
+  Screen screen = Screen.WATCH;
+  FrameLayout root;
+  PlayerView video;
+  LinearLayout info, picker, groupCol, card, full;
+  LinearLayout channelCol;
+  ScrollView channelScroll;
+  TextView infoName, infoAbout, infoNear, infoNumber, status, clock;
+  EditText address;
+  TextView addNote;
+
+  Channel now;
+  String group;
+  List<Link> queue = new ArrayList<>();
+  int at;
+  ExoPlayer player;
+  boolean started, retriedLive, okHeld;
+  long since, bufferingSince, playingSince;
+
+  @Override protected void onCreate(Bundle b) {
+    super.onCreate(b);
+    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    channels = new Channels(this);
+    build();
+    Channel last = channels.find(channels.prefs.getString("last", ""));
+    if (last == null || channels.in("hidden", last)) last = channels.find("NBC News NOW");
+    if (last == null) last = channels.built.get(0);
+    group = channels.prefs.getString("group", last.group);
+    if (!channels.visible(group).contains(last)) group = last.group;
+    now = last;
+    refresh(false);
+    offer(getIntent());
+  }
+  @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); offer(i); }
+  /** A link sent to the app is only filled in; the viewer still has to press Add. */
+  void offer(Intent i) {
+    if (i == null || i.getData() == null) return;
+    String u = i.getDataString();
+    openSettings();
+    address.setText(u);
+    addNote.setText("Press Add to use this link.");
+  }
+  @Override protected void onStart() { super.onStart(); tune(now, null); if (screen == Screen.SETTINGS) info.setVisibility(View.GONE); }
+  @Override protected void onStop() { super.onStop(); stopPlayer(); }
+
+  // ---- Views
+
+  int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+  static GradientDrawable box(int color, float r) { GradientDrawable d = new GradientDrawable(); d.setColor(color); d.setCornerRadius(r); return d; }
+  StateListDrawable focusBox(int normal) {
+    StateListDrawable s = new StateListDrawable();
+    s.addState(new int[] {android.R.attr.state_focused}, box(LIGHT, dp(6)));
+    s.addState(new int[0], box(normal, dp(6)));
+    return s;
+  }
+  TextView text(String s, float sp, int color, boolean bold) {
+    TextView t = new TextView(this);
+    t.setText(s); t.setTextSize(sp); t.setTextColor(color);
+    t.setTypeface(Typeface.create(bold ? "sans-serif-condensed" : "sans-serif", bold ? Typeface.BOLD : Typeface.NORMAL));
+    return t;
+  }
+  LinearLayout column() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); return l; }
+  TextView button(String s, int normal, final int color, Runnable go) {
+    final TextView t = text(s, 18, color, false);
+    t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+    t.setPadding(dp(14), 0, dp(14), 0); t.setGravity(Gravity.CENTER_VERTICAL);
+    t.setSingleLine(); t.setEllipsize(TextUtils.TruncateAt.END);
+    t.setBackground(focusBox(normal)); t.setFocusable(true); t.setClickable(true);
+    t.setOnClickListener(v -> go.run());
+    t.setOnFocusChangeListener((v, has) -> t.setTextColor(has ? GROUND : color));
+    return t;
+  }
+  LinearLayout.LayoutParams row(int h, int gap) { LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(h)); p.bottomMargin = dp(gap); return p; }
+
+  void build() {
+    root = new FrameLayout(this); root.setBackgroundColor(Color.BLACK);
+    video = new PlayerView(this); video.setUseController(false); video.setFocusable(false);
+    video.setShutterBackgroundColor(Color.BLACK);
+    root.addView(video, new FrameLayout.LayoutParams(-1, -1));
+
+    status = text("", 18, LIGHT, false);
+    status.setBackground(box(0xE6101A21, dp(8))); status.setPadding(dp(16), dp(10), dp(16), dp(10));
+    FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+    sp.setMargins(0, dp(30), dp(36), 0);
+    root.addView(status, sp); status.setVisibility(View.GONE);
+
+    info = new LinearLayout(this); info.setGravity(Gravity.CENTER_VERTICAL);
+    info.setBackground(box(GROUND, dp(9))); info.setPadding(dp(21), dp(16), dp(21), dp(16));
+    infoNumber = text("", 50, AMBER, true); infoNumber.setPadding(0, 0, dp(20), 0);
+    LinearLayout names = column();
+    infoName = text("", 32, LIGHT, true); infoName.setSingleLine(); infoName.setEllipsize(TextUtils.TruncateAt.END);
+    infoAbout = text("", 16, 0xFFD5DEE4, false);
+    names.addView(infoName); names.addView(infoAbout);
+    infoNear = text("", 16, 0xFFD5DEE4, false); infoNear.setPadding(dp(20), 0, 0, 0);
+    info.addView(infoNumber); info.addView(names, new LinearLayout.LayoutParams(0, -2, 1)); info.addView(infoNear);
+    FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+    ip.setMargins(dp(36), 0, dp(36), dp(30));
+    root.addView(info, ip); info.setVisibility(View.GONE);
+
+    picker = column(); picker.setBackgroundColor(GROUND); picker.setPadding(dp(36), dp(28), dp(21), dp(24));
+    LinearLayout top = new LinearLayout(this);
+    top.addView(text("Live news", 29, LIGHT, true), new LinearLayout.LayoutParams(0, -2, 1));
+    clock = text("", 17, 0xFFB4C2CC, false); top.addView(clock);
+    picker.addView(top);
+    LinearLayout cols = new LinearLayout(this); cols.setPadding(0, dp(12), 0, dp(10));
+    groupCol = column(); channelCol = column();
+    channelScroll = new ScrollView(this); channelScroll.setVerticalScrollBarEnabled(false); channelScroll.setFocusable(false);
+    channelScroll.addView(channelCol);
+    cols.addView(groupCol, new LinearLayout.LayoutParams(dp(122), -1));
+    LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -1, 1); cp.leftMargin = dp(12);
+    cols.addView(channelScroll, cp);
+    picker.addView(cols, new LinearLayout.LayoutParams(-1, 0, 1));
+    picker.addView(text("OK plays. Hold OK for options.", 15, 0xFFB4C2CC, false));
+    root.addView(picker, new FrameLayout.LayoutParams(dp(480), -1)); picker.setVisibility(View.GONE);
+
+    card = column(); card.setBackground(box(GROUND, dp(9))); card.setPadding(dp(15), dp(15), dp(15), dp(15));
+    FrameLayout.LayoutParams kp = new FrameLayout.LayoutParams(dp(420), -2, Gravity.CENTER_VERTICAL); kp.leftMargin = dp(496);
+    root.addView(card, kp); card.setVisibility(View.GONE);
+
+    full = column(); full.setBackgroundColor(GROUND);
+    root.addView(full, new FrameLayout.LayoutParams(-1, -1)); full.setVisibility(View.GONE);
+    setContentView(root);
+  }
+
+  void show(Screen s) {
+    screen = s;
+    picker.setVisibility(s == Screen.PICK || s == Screen.MENU || s == Screen.LINKS ? View.VISIBLE : View.GONE);
+    card.setVisibility(s == Screen.MENU || s == Screen.LINKS ? View.VISIBLE : View.GONE);
+    full.setVisibility(s == Screen.FAIL || s == Screen.SETTINGS ? View.VISIBLE : View.GONE);
+    // Focus stays inside whatever is on top.
+    picker.setDescendantFocusability(s == Screen.PICK ? ViewGroup.FOCUS_AFTER_DESCENDANTS : ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+    if (s != Screen.WATCH) info.setVisibility(View.GONE);
+  }
+
+  // ---- Picker
+
+  void openPicker() {
+    if (now != null && !channels.visible(group).contains(now) && channels.visible(now.group).contains(now)) group = now.group;
+    clock.setText(DateFormat.getTimeFormat(this).format(new Date()));
+    show(Screen.PICK);
+    fillGroups(); fillChannels();
+    focusChannel(now);
+  }
+  void fillGroups() {
+    groupCol.removeAllViews();
+    for (final String g : channels.groups()) {
+      TextView t = button(g, g.equals(group) ? GROUP : GROUND, g.equals(group) ? LIGHT : SOFT, () -> focusChannel(null));
+      t.setTag(g); t.setId(View.generateViewId());
+      final View.OnFocusChangeListener paint = t.getOnFocusChangeListener();
+      t.setOnFocusChangeListener((v, has) -> {
+        paint.onFocusChange(v, has);
+        if (has && !g.equals(group)) { group = g; markGroups(); fillChannels(); }
+      });
+      groupCol.addView(t, row(39, 4));
+    }
+    TextView s = button("Settings", GROUND, SOFT, this::openSettings);
+    LinearLayout.LayoutParams p = row(39, 0); p.topMargin = dp(12);
+    groupCol.addView(s, p);
+  }
+  void markGroups() {
+    for (int i = 0; i < groupCol.getChildCount(); i++) {
+      TextView t = (TextView) groupCol.getChildAt(i);
+      boolean on = group.equals(t.getTag());
+      t.setBackground(focusBox(on ? GROUP : GROUND));
+    }
+  }
+  View groupView() { return groupCol.findViewWithTag(group); }
+  void fillChannels() {
+    channelCol.removeAllViews(); channelScroll.scrollTo(0, 0);
+    List<Channel> list = channels.visible(group);
+    View g = groupView();
+    if (list.isEmpty()) {
+      TextView t = text(group.equals(Channels.FAVORITES) ? "No favorites yet. Hold OK on a channel to add it." : "Every channel here is hidden. Settings can bring them back.", 18, SOFT, false);
+      t.setPadding(dp(6), dp(8), 0, 0); channelCol.addView(t);
+    }
+    for (int i = 0; i < list.size(); i++) {
+      final Channel c = list.get(i);
+      TextView t = button((i + 1) + "   " + c.name + (c == now ? "   ▶" : ""), ROW, c == now ? AMBER : LIGHT, () -> { if (c != now || player == null) tune(c, null); else watch(); });
+      t.setTag(c); t.setId(View.generateViewId());
+      if (g != null) t.setNextFocusLeftId(g.getId());
+      t.setNextFocusRightId(t.getId());
+      if (i == 0) t.setNextFocusUpId(t.getId());
+      if (i == list.size() - 1) t.setNextFocusDownId(t.getId());
+      t.setOnLongClickListener(v -> { openMenu(c); return true; });
+      channelCol.addView(t, row(45, 5));
+    }
+  }
+  void focusChannel(final Channel c) {
+    View v = c == null ? null : channelCol.findViewWithTag(c);
+    if (v == null && channelCol.getChildCount() > 0 && channelCol.getChildAt(0).isFocusable()) v = channelCol.getChildAt(0);
+    if (v == null) v = groupView();
+    if (v != null) v.requestFocus();
+  }
+
+  // ---- Options
+
+  void heading(String s) { TextView t = text(s, 24, LIGHT, true); t.setPadding(dp(12), 0, dp(12), dp(8)); t.setSingleLine(); t.setEllipsize(TextUtils.TruncateAt.END); card.addView(t); }
+  void openMenu(final Channel c) {
+    if (screen != Screen.PICK && screen != Screen.LINKS) { openPicker(); }
+    card.removeAllViews(); heading(c.name);
+    final boolean fav = channels.in("favorites", c);
+    TextView first = button("Change link (" + c.links.size() + ")", BUTTON, LIGHT, () -> openLinks(c));
+    card.addView(first, row(45, 6));
+    card.addView(button("Hide this channel", BUTTON, LIGHT, () -> hide(c)), row(45, 6));
+    card.addView(button(fav ? "Remove from Favorites" : "Add to Favorites", BUTTON, LIGHT, () -> { channels.put("favorites", c, !fav); back(c); }), row(45, 6));
+    card.addView(button("Cancel", BUTTON, LIGHT, () -> back(c)), row(45, 0));
+    show(Screen.MENU); first.requestFocus();
+    menuFor = c;
+  }
+  Channel menuFor;
+  void back(Channel c) { show(Screen.PICK); fillChannels(); focusChannel(c); }
+  void hide(final Channel c) {
+    List<Channel> list = channels.visible(group);
+    int i = list.indexOf(c);
+    channels.put("hidden", c, true);
+    list = channels.visible(group);
+    Channel near = list.isEmpty() ? null : list.get(Math.max(0, Math.min(i, list.size() - 1)));
+    if (c == now) {
+      stopPlayer();
+      if (near == null) for (Channel x : channels.all()) if (!channels.in("hidden", x)) { near = x; group = x.group; break; }
+      if (near != null) tune(near, null);
+      show(Screen.PICK); fillGroups();
+    }
+    back(near);
+    Toast.makeText(this, c.name + " is hidden. Settings can bring it back.", Toast.LENGTH_LONG).show();
+  }
+  void openLinks(final Channel c) {
+    if (screen == Screen.FAIL || screen == Screen.WATCH) openPicker();
+    card.removeAllViews(); heading(c.name + " links");
+    ScrollView sc = new ScrollView(this); sc.setFocusable(false); sc.setVerticalScrollBarEnabled(false);
+    LinearLayout list = column(); sc.addView(list);
+    String chosen = channels.chosen(c);
+    Link on = c == now && at < queue.size() ? queue.get(at) : null;
+    View focus = null;
+    for (final Link l : c.links) {
+      String note = l == on && started ? "playing" : channels.failedLately(l) ? "didn’t work" : l.height > 0 ? l.height + "p" : "not tried";
+      if (l.url.equals(chosen)) note += ", your pick";
+      TextView t = button(l.name + "   ·   " + note, BUTTON, l == on ? AMBER : LIGHT, () -> { channels.choose(c, l); tune(c, l); });
+      list.addView(t, row(45, 6));
+      if (focus == null || l == on) focus = t;
+    }
+    TextView none = button("None work, hide this channel", GROUND, AMBER, () -> hide(c));
+    list.addView(none, row(45, 0));
+    card.addView(sc, new LinearLayout.LayoutParams(-1, dp(Math.min(51 * (c.links.size() + 1), 357))));
+    menuFor = c;
+    show(Screen.LINKS); if (focus != null) focus.requestFocus();
+  }
+
+  // ---- Settings
+
+  void openSettings() {
+    show(Screen.SETTINGS); full.removeAllViews(); full.setGravity(Gravity.TOP); full.setPadding(dp(36), dp(28), dp(36), dp(20));
+    full.addView(text("Settings", 29, LIGHT, true));
+    ScrollView sc = new ScrollView(this); sc.setFocusable(false); LinearLayout l = column(); sc.addView(l);
+    l.setPadding(0, dp(10), 0, dp(10));
+
+    section(l, "Add your own links", "Enter the address of an .m3u playlist or a single .m3u8 stream. Its channels appear under My links.");
+    LinearLayout add = new LinearLayout(this); add.setGravity(Gravity.CENTER_VERTICAL);
+    address = new EditText(this); address.setHint("https://example.com/list.m3u"); address.setTextSize(18); address.setSingleLine();
+    address.setTextColor(LIGHT); address.setHintTextColor(0xFF8FA1AD); address.setPadding(dp(14), 0, dp(14), 0);
+    address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+    address.setImeOptions(EditorInfo.IME_ACTION_DONE);
+    StateListDrawable bg = new StateListDrawable();
+    GradientDrawable f = box(ROW, dp(6)); f.setStroke(dp(2), AMBER);
+    bg.addState(new int[] {android.R.attr.state_focused}, f); bg.addState(new int[0], box(ROW, dp(6)));
+    address.setBackground(bg);
+    address.setOnEditorActionListener((v, action, e) -> { if (action == EditorInfo.IME_ACTION_DONE) { addAddress(); return true; } return false; });
+    add.addView(address, new LinearLayout.LayoutParams(0, dp(45), 1));
+    LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-2, dp(45)); bp.leftMargin = dp(10);
+    add.addView(button("Add", GROUP, LIGHT, this::addAddress), bp);
+    l.addView(add);
+    addNote = text("", 16, AMBER, false); addNote.setPadding(dp(2), dp(6), 0, dp(6)); l.addView(addNote);
+    for (final String p : channels.playlists())
+      item(l, p, "Remove", () -> { channels.removePlaylist(p); refreshNow(); openSettings(); });
+
+    section(l, "Hidden channels", null);
+    List<String> hidden = new ArrayList<>(channels.set("hidden")); Collections.sort(hidden);
+    if (hidden.isEmpty()) l.addView(text("None. Hold OK on a channel to hide it.", 17, SOFT, false));
+    for (final String n : hidden) item(l, n, "Show again", () -> {
+      Set<String> s = channels.set("hidden"); s.remove(n);
+      channels.prefs.edit().putStringSet("hidden", s).apply(); openSettings();
+    });
+
+    section(l, "Channel links", "The app checks for a newer list each day.");
+    LinearLayout two = new LinearLayout(this);
+    two.addView(button("Update links now", GROUP, LIGHT, () -> refresh(true)), new LinearLayout.LayoutParams(-2, dp(45)));
+    LinearLayout.LayoutParams q = new LinearLayout.LayoutParams(-2, dp(45)); q.leftMargin = dp(10);
+    two.addView(button("Back to channels", GROUP, LIGHT, this::openPicker), q);
+    l.addView(two);
+    full.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1));
+    address.requestFocus();
+  }
+  void section(LinearLayout l, String title, String body) {
+    TextView t = text(title, 20, LIGHT, true); t.setPadding(0, dp(14), 0, dp(4)); l.addView(t);
+    if (body != null) { TextView b = text(body, 16, SOFT, false); b.setPadding(0, 0, 0, dp(8)); l.addView(b); }
+  }
+  void item(LinearLayout l, String name, String action, Runnable go) {
+    LinearLayout r = new LinearLayout(this); r.setGravity(Gravity.CENTER_VERTICAL); r.setBackground(box(ROW, dp(6))); r.setPadding(dp(14), 0, dp(6), 0);
+    TextView t = text(name, 18, LIGHT, false); t.setSingleLine(); t.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+    r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+    r.addView(button(action, GROUP, LIGHT, go), new LinearLayout.LayoutParams(-2, dp(39)));
+    l.addView(r, row(51, 6));
+  }
+  void addAddress() {
+    String typed = address.getText().toString().trim();
+    if (typed.isEmpty()) { addNote.setText("Enter a link first."); return; }
+    final String u = typed.matches("(?i)https?://.*") ? typed : "https://" + typed;
+    ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(), 0);
+    addNote.setText("Checking the link…");
+    new Thread(() -> {
+      String text = null, why = null;
+      try { text = Channels.fetch(u); } catch (Exception e) { why = e.getMessage(); }
+      final String got = text, wrong = why;
+      ui.post(() -> {
+        if (isDestroyed()) return;
+        int n = got == null ? -1 : channels.addPlaylist(u, got);
+        if (n > 0) refreshNow();
+        if (screen == Screen.SETTINGS && n > 0) openSettings();
+        String say = n > 0 ? "Added " + n + (n == 1 ? " channel" : " channels") + ". Find " + (n == 1 ? "it" : "them") + " under My links."
+            : n == 0 ? "That link opened, but it isn’t an .m3u playlist or stream." : "Couldn’t open that link: " + wrong + ".";
+        if (screen == Screen.SETTINGS) addNote.setText(say); else Toast.makeText(this, say, Toast.LENGTH_LONG).show();
+      });
+    }).start();
+  }
+  /** After the list changes, point at the new copy of the current channel. */
+  void refreshNow() {
+    Channel c = channels.find(now.name);
+    if (c != null) now = c; else tune(channels.built.get(0), null);
+    if (!channels.groups().contains(group)) group = now.group;
+  }
+  void refresh(final boolean asked) {
+    if (!asked && System.currentTimeMillis() - channels.prefs.getLong("checked", 0) < 20 * 3600_000L) return;
+    if (asked) Toast.makeText(this, "Checking for new links…", Toast.LENGTH_SHORT).show();
+    final List<String> own = channels.playlists();
+    new Thread(() -> {
+      String json = null; final Map<String, String> fresh = new HashMap<>();
+      try { json = Channels.fetch(Channels.REMOTE); } catch (Exception e) { json = null; }
+      for (String p : own) try { fresh.put(p, Channels.fetch(p)); } catch (Exception e) { /* keep the saved copy */ }
+      final String got = json;
+      ui.post(() -> {
+        if (isDestroyed()) return;
+        boolean newer = false, bad = got == null;
+        try { newer = got != null && channels.take(got); } catch (Exception e) { bad = true; }
+        for (Map.Entry<String, String> e : fresh.entrySet()) if (channels.playlists().contains(e.getKey())) channels.addPlaylist(e.getKey(), e.getValue());
+        if (!bad) channels.prefs.edit().putLong("checked", System.currentTimeMillis()).apply();
+        refreshNow();
+        if (asked) Toast.makeText(this, bad ? "Couldn’t reach the link list. Try again later." : newer ? "Links updated." : "Links are already up to date.", Toast.LENGTH_LONG).show();
+      });
+    }).start();
+  }
+
+  // ---- Playing
+
+  boolean online() {
+    ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+    NetworkCapabilities c = cm.getNetworkCapabilities(cm.getActiveNetwork());
+    return c != null && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+  }
+  void watch() { show(Screen.WATCH); root.requestFocus(); showInfo(); }
+  void showInfo() {
+    if (screen != Screen.WATCH || now == null) return;
+    List<Channel> l = channels.visible(group);
+    int i = l.indexOf(now);
+    infoNumber.setText(i < 0 ? "" : String.valueOf(i + 1));
+    infoName.setText(now.name); infoAbout.setText(now.group + " · " + now.about);
+    infoNear.setText(i < 0 || l.size() < 2 ? "" : "▲  " + l.get((i + l.size() - 1) % l.size()).name + "\n▼  " + l.get((i + 1) % l.size()).name);
+    info.setVisibility(View.VISIBLE);
+    ui.removeCallbacks(hideInfo); ui.postDelayed(hideInfo, 5000);
+  }
+  final Runnable hideInfo = () -> info.setVisibility(View.GONE);
+
+  void step(int by) {
+    List<Channel> l = channels.visible(group);
+    if (l.isEmpty()) return;
+    int i = l.indexOf(now);
+    tune(l.get(i < 0 ? 0 : (i + by + l.size()) % l.size()), null);
+  }
+  void tune(Channel c, Link first) {
+    now = c;
+    channels.prefs.edit().putString("last", c.name).putString("group", group).apply();
+    queue = channels.order(c);
+    if (first != null) { queue.remove(first); queue.add(0, first); }
+    at = 0;
+    if (screen != Screen.SETTINGS) watch();
+    play();
+  }
+  void play() {
+    stopPlayer();
+    if (at >= queue.size()) { fail(); return; }
+    final Link l = queue.get(at);
+    started = false; retriedLive = false; bufferingSince = 0; since = SystemClock.elapsedRealtime();
+    status.setText(at == 0 ? "Loading " + now.name + "…" : "Trying link " + (at + 1) + " of " + queue.size() + "…");
+    status.setVisibility(View.VISIBLE);
+    Map<String, String> h = new HashMap<>(l.headers);
+    String ua = h.containsKey("User-Agent") ? h.remove("User-Agent") : UA;
+    DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
+        .setConnectTimeoutMs(8000).setReadTimeoutMs(8000).setDefaultRequestProperties(h);
+    final ExoPlayer p = new ExoPlayer.Builder(this).setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, http))).build();
+    player = p;
+    p.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true);
+    p.addListener(new Player.Listener() {
+      @Override public void onRenderedFirstFrame() {
+        if (p != player || started) return;
+        started = true; playingSince = SystemClock.elapsedRealtime();
+        status.setVisibility(View.GONE); channels.worked(now, l);
+      }
+      @Override public void onPlayerError(PlaybackException e) {
+        if (p != player) return;
+        if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && !retriedLive) {
+          retriedLive = true; p.seekToDefaultPosition(); p.prepare(); return;
+        }
+        next();
+      }
+    });
+    video.setPlayer(p);
+    MediaItem.Builder m = new MediaItem.Builder().setUri(l.url);
+    String path = l.url.replaceAll("[?#].*", "").toLowerCase(Locale.US);
+    if (path.endsWith(".mpd")) m.setMimeType(MimeTypes.APPLICATION_MPD);
+    else if (!path.matches(".*\\.(ts|mp4|mkv|aac|mp3|flv)$")) m.setMimeType(MimeTypes.APPLICATION_M3U8);
+    p.setMediaItem(m.build()); p.setPlayWhenReady(true); p.prepare();
+    ui.postDelayed(watchdog, 500);
+  }
+  final Runnable watchdog = new Runnable() { @Override public void run() {
+    if (player == null) return;
+    long t = SystemClock.elapsedRealtime();
+    int s = player.getPlaybackState();
+    if (!started && t - since > START_LIMIT) { next(); return; }
+    if (started) {
+      if (s == Player.STATE_ENDED) { next(); return; }
+      if (s != Player.STATE_BUFFERING) bufferingSince = 0;
+      else if (bufferingSince == 0) bufferingSince = t;
+      else if (t - bufferingSince > STALL_LIMIT) { next(); return; }
+    }
+    ui.postDelayed(this, 500);
+  } };
+  /** The current link failed: remember that and move on. */
+  void next() {
+    if (!online()) { stopPlayer(); fail(); return; }
+    if (at < queue.size()) channels.failed(queue.get(at));
+    // After a good long run, start over with every link rather than only the ones left.
+    if (started && SystemClock.elapsedRealtime() - playingSince > STEADY) {
+      Link bad = queue.get(at);
+      queue = channels.order(now); queue.remove(bad); queue.add(bad); at = 0;
+    } else at++;
+    play();
+  }
+  void stopPlayer() {
+    ui.removeCallbacks(watchdog);
+    if (player != null) { ExoPlayer p = player; player = null; video.setPlayer(null); p.release(); }
+  }
+  void fail() {
+    status.setVisibility(View.GONE);
+    if (screen == Screen.SETTINGS) return;
+    final Channel c = now; boolean net = online();
+    full.removeAllViews(); full.setGravity(Gravity.CENTER_VERTICAL); full.setPadding(dp(132), 0, dp(60), 0);
+    full.addView(text(c.name, 18, AMBER, false));
+    full.addView(text(net ? "This channel isn’t playing right now" : "No internet connection", 44, LIGHT, true));
+    TextView t = text(!net ? "Check the TV box’s Wi-Fi, then try again."
+        : (c.links.size() == 1 ? "Its only link didn’t work." : "None of its " + c.links.size() + " links worked.") + " If your VPN is on, try turning it off, because some channels only play in the U.S.", 19, 0xFFD5DEE4, false);
+    t.setPadding(0, dp(10), dp(60), dp(22)); full.addView(t);
+    LinearLayout r = new LinearLayout(this);
+    TextView first = net ? button("Next channel", GROUP, LIGHT, () -> { show(Screen.WATCH); step(1); }) : button("Try again", GROUP, LIGHT, () -> tune(c, null));
+    r.addView(first, gap());
+    if (net) { r.addView(button("Try again", GROUP, LIGHT, () -> tune(c, null)), gap()); r.addView(button("Change link", GROUP, LIGHT, () -> openLinks(c)), gap()); r.addView(button("Hide this channel", GROUP, LIGHT, () -> { openPicker(); hide(c); }), gap()); }
+    full.addView(r);
+    show(Screen.FAIL); first.requestFocus();
+  }
+  LinearLayout.LayoutParams gap() { LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(48)); p.rightMargin = dp(10); return p; }
+
+  // ---- Remote
+
+  @Override public boolean dispatchKeyEvent(KeyEvent e) {
+    int k = e.getKeyCode(); boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+    if (k == KeyEvent.KEYCODE_CHANNEL_UP || k == KeyEvent.KEYCODE_CHANNEL_DOWN) {
+      if (down && e.getRepeatCount() == 0 && (screen == Screen.WATCH || screen == Screen.FAIL)) { show(Screen.WATCH); step(k == KeyEvent.KEYCODE_CHANNEL_UP ? 1 : -1); }
+      return true;
+    }
+    if (screen == Screen.WATCH || okHeld) {
+      switch (k) {
+        case KeyEvent.KEYCODE_DPAD_CENTER: case KeyEvent.KEYCODE_ENTER: case KeyEvent.KEYCODE_NUMPAD_ENTER:
+          if (down && e.getRepeatCount() == 0) okHeld = true;
+          else if (down && e.isLongPress() && screen == Screen.WATCH) openMenu(now);
+          else if (!down) { boolean held = okHeld; okHeld = false; if (held && screen == Screen.WATCH) openPicker(); }
+          return true;
+        case KeyEvent.KEYCODE_DPAD_UP: if (down && e.getRepeatCount() == 0) step(-1); return true;
+        case KeyEvent.KEYCODE_DPAD_DOWN: if (down && e.getRepeatCount() == 0) step(1); return true;
+        case KeyEvent.KEYCODE_DPAD_LEFT: case KeyEvent.KEYCODE_MENU: if (down) openPicker(); return true;
+        case KeyEvent.KEYCODE_DPAD_RIGHT: case KeyEvent.KEYCODE_INFO: if (down) showInfo(); return true;
+      }
+    }
+    return super.dispatchKeyEvent(e);
+  }
+  @Override public void onBackPressed() {
+    switch (screen) {
+      case MENU: case LINKS: back(menuFor); break;
+      case PICK: if (player == null) tune(now, null); else watch(); break;
+      case SETTINGS: case FAIL: openPicker(); break;
+      default: super.onBackPressed();
+    }
+  }
+}

@@ -1,7 +1,11 @@
 # Live News TV
 
-A private-use Android TV app for free live news streams. This first version is a test app: it plays each link in turn and records which ones work.
+An Android TV app for free live news streams, for private use.
 
-Every push builds an APK and posts it as a release. Install it with `adb install -r LiveNewsTest.apk`.
+- `app` is the app. `linktest` plays every candidate link in turn and records which ones work.
+- `tools/rank.py` turns the test results into the app's channel list. Raise `version` in it to send a new list to installed apps.
+- Every push to `main` builds both and posts a release.
 
-`test.keystore` is a throwaway key that signs test builds only.
+Install: `adb install -r LiveNews.apk`
+
+`test.keystore` is a throwaway signing key.

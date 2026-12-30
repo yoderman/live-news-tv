@@ -15,11 +15,13 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v6
         with: { gradle-version: '8.10.2' }
-      - run: gradle --no-daemon assembleDebug -PbuildNumber=${{ github.run_number }}
+      - run: |
+          gradle --no-daemon :app:assembleDebug :linktest:assembleDebug -PbuildNumber=${{ github.run_number }}
+          cp app/build/outputs/apk/debug/app-debug.apk LiveNews.apk
+          cp linktest/build/outputs/apk/debug/linktest-debug.apk LiveNewsTest.apk
       - name: Publish a release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk LiveNewsTest.apk
-          gh release create "test-$GITHUB_RUN_NUMBER" LiveNewsTest.apk --latest --target "$GITHUB_SHA" \
-            --title "News Link Test $GITHUB_RUN_NUMBER" --notes "Test build. Checks every stream link on the TV box."
+          gh release create "v$GITHUB_RUN_NUMBER" LiveNews.apk LiveNewsTest.apk --latest --target "$GITHUB_SHA" \
+            --title "Live News $GITHUB_RUN_NUMBER" --notes "LiveNews.apk is the app. LiveNewsTest.apk checks every link."
