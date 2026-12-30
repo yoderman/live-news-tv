@@ -229,7 +229,7 @@ public class MainActivity extends Activity {
     tools.setVisibility(mine ? View.VISIBLE : View.GONE);
     searchButton.setText(channels.search.isEmpty() ? "Search" : "“" + channels.search + "”");
     String category = channels.search.isEmpty() ? channels.category() : "";
-    filterButton.setText((category.isEmpty() ? "All categories" : category) + "  ·  " + String.format(Locale.US, "%,d", listed.size()));
+    filterButton.setText((category.isEmpty() ? "All" : category) + "  ·  " + String.format(Locale.US, "%,d", listed.size()));
     listNote.setVisibility(listed.isEmpty() ? View.VISIBLE : View.GONE);
     listNote.setText(group.equals(Channels.FAVORITES) ? "No favorites yet. Hold OK on a channel to add it."
         : mine && !channels.search.isEmpty() ? "No channel names match that search." : "Every channel here is hidden. Settings can bring them back.");
