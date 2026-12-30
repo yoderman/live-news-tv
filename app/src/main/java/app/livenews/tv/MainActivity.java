@@ -519,7 +519,8 @@ public class MainActivity extends Activity {
         else {
           channels.setDead(dead);
           int gone = channels.goneCount();
-          say = String.format(Locale.US, "Checked %,d links: %,d work. %,d channels had none left%s.", k.total, k.good.get(), gone, gone > 0 && !channels.showGone() ? " and are hidden" : "");
+          say = String.format(Locale.US, "Checked %,d links: %,d work, %,d are gone%s. %,d channels had none left%s.", k.total, k.good.get(), dead.size(),
+              k.unsure.get() > 0 ? String.format(Locale.US, ", %,d too slow to tell", k.unsure.get()) : "", gone, gone > 0 && !channels.showGone() ? " and are hidden" : "");
         }
         if (screen == Screen.SETTINGS) { boolean on = checkButton.isFocused(); openSettings(); if (on) checkButton.requestFocus(); checkNote.setText(say); }
         else if (!say.isEmpty() && !small()) Toast.makeText(this, say, Toast.LENGTH_LONG).show();
@@ -535,7 +536,7 @@ public class MainActivity extends Activity {
     if (k != null) checkNote.setText(k.again ? String.format(Locale.US, "Trying %,d failed links once more: %,d done.", k.retrying, k.done.get())
         : String.format(Locale.US, "%,d of %,d checked, %,d work.", k.done.get(), k.total, k.good.get()));
     else {
-      int gone = channels.goneCount(); long when = channels.prefs.getLong("linksChecked", 0);
+      int gone = channels.goneCount(); long when = channels.prefs.getLong("linksChecked2", 0);
       checkNote.setText(when == 0 ? "" : "Last checked " + DateFormat.getMediumDateFormat(this).format(new Date(when))
           + String.format(Locale.US, ". %,d channels with no working links are %s.", gone, channels.showGone() ? "showing" : "hidden"));
     }

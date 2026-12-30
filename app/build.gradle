@@ -2,7 +2,7 @@ plugins { id 'com.android.application' version '8.5.2' }
 android {
   namespace 'app.livenews.tv'
   compileSdk 34
-  defaultConfig { applicationId 'app.livenews.tv'; minSdk 23; targetSdk 34; versionCode((findProperty('buildNumber') ?: '1') as Integer); versionName '1.0' }
+  defaultConfig { applicationId 'app.livenews.tv'; minSdk 24; targetSdk 34; versionCode((findProperty('buildNumber') ?: '1') as Integer); versionName '1.0' }
   signingConfigs { debug { storeFile rootProject.file('test.keystore'); storePassword 'android'; keyAlias 'test'; keyPassword 'android' } }
   compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
 }

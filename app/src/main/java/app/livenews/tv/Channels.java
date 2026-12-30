@@ -141,8 +141,10 @@ class Channels {
 
   // What the last link check found. A link that plays after all comes back off the list.
   final Set<String> dead = new HashSet<>();
-  private File deadFile() { return new File(context.getFilesDir(), "dead.txt"); }
-  void setDead(Set<String> urls) { dead.clear(); dead.addAll(urls); saveDead(); prefs.edit().putLong("linksChecked", System.currentTimeMillis()).apply(); }
+  private File deadFile() { return new File(context.getFilesDir(), "dead2.txt"); }
+  /** Links that have shown a picture since the app opened: better proof than any check. */
+  final Set<String> played = new HashSet<>();
+  void setDead(Set<String> urls) { dead.clear(); dead.addAll(urls); dead.removeAll(played); saveDead(); prefs.edit().putLong("linksChecked2", System.currentTimeMillis()).apply(); }
   private void saveDead() { write(deadFile(), TextUtils.join("\n", dead)); }
   boolean gone(Channel c) {
     if (dead.isEmpty()) return false;
@@ -245,7 +247,7 @@ class Channels {
   String chosen(Channel c) { return prefs.getString("chosen:" + c.name, null); }
   void choose(Channel c, Link l) { prefs.edit().putString("chosen:" + c.name, l.url).apply(); }
   boolean failedLately(Link l) { return System.currentTimeMillis() - prefs.getLong("failed:" + l.url, 0) < RETRY_AFTER; }
-  void worked(Channel c, Link l) { prefs.edit().putString("good:" + c.name, l.url).remove("failed:" + l.url).apply(); if (dead.remove(l.url)) saveDead(); }
+  void worked(Channel c, Link l) { played.add(l.url); prefs.edit().putString("good:" + c.name, l.url).remove("failed:" + l.url).apply(); if (dead.remove(l.url)) saveDead(); }
   void failed(Link l) { prefs.edit().putLong("failed:" + l.url, System.currentTimeMillis()).apply(); }
 
   /** The viewer's own pick, then the last link that worked, then tested order; recent failures go last. */
