@@ -1,0 +1,25 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v6
+        with: { gradle-version: '8.10.2' }
+      - run: gradle --no-daemon assembleDebug -PbuildNumber=${{ github.run_number }}
+      - name: Publish a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk LiveNewsTest.apk
+          gh release create "test-$GITHUB_RUN_NUMBER" LiveNewsTest.apk --latest --target "$GITHUB_SHA" \
+            --title "News Link Test $GITHUB_RUN_NUMBER" --notes "Test build. Checks every stream link on the TV box."

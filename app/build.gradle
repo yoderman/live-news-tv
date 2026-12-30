@@ -1,0 +1,14 @@
+plugins { id 'com.android.application' version '8.5.2' }
+android {
+  namespace 'app.livenews.test'
+  compileSdk 34
+  defaultConfig { applicationId 'app.livenews.test'; minSdk 23; targetSdk 34; versionCode((findProperty('buildNumber') ?: '1') as Integer); versionName '0.1-test' }
+  signingConfigs { debug { storeFile rootProject.file('test.keystore'); storePassword 'android'; keyAlias 'test'; keyPassword 'android' } }
+  compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
+}
+dependencies {
+  implementation 'androidx.media3:media3-exoplayer:1.4.1'
+  implementation 'androidx.media3:media3-exoplayer-hls:1.4.1'
+  implementation 'androidx.media3:media3-exoplayer-dash:1.4.1'
+  implementation 'androidx.media3:media3-ui:1.4.1'
+}
