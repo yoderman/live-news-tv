@@ -9,3 +9,6 @@ An Android TV app for free live news streams, for private use.
 Install: `adb install -r LiveNews.apk`
 
 `test.keystore` is a throwaway signing key.
+
+Your own playlists: add an address in Settings, or copy a file with
+`adb push list.m3u /sdcard/Android/data/app.livenews.tv/files/` and reopen the app.

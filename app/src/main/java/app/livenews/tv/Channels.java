@@ -121,17 +121,36 @@ class Channels {
         for (Channel c : parse(address, read(new FileInputStream(copy(address))))) for (Link l : c.links) add(byName, c.name, l.url, l.headers);
       } catch (IOException e) { /* its saved copy is gone: Settings can fetch it again */ }
     }
+    for (File f : files()) {
+      try {
+        for (Channel c : parse(f.toURI().toString(), read(new FileInputStream(f)))) for (Link l : c.links) add(byName, c.name, l.url, l.headers);
+      } catch (IOException e) { /* unreadable: Settings shows it with no channels */ }
+    }
     mine = new ArrayList<>(byName.values());
     // A name also in the built-in list gets a suffix, so stars, hiding and saved links stay separate.
     Set<String> names = new HashSet<>();
     for (Channel c : built) names.add(c.name);
     for (Channel c : mine) if (names.contains(c.name)) c.name += " (mine)";
   }
+  /** Playlist files copied into the app's own folder on the box. */
+  List<File> files() {
+    List<File> r = new ArrayList<>();
+    File dir = context.getExternalFilesDir(null);
+    File[] have = dir == null ? null : dir.listFiles();
+    if (have != null) for (File f : have) if (f.isFile() && f.getName().toLowerCase(Locale.US).matches(".*\\.m3u8?")) r.add(f);
+    Collections.sort(r);
+    return r;
+  }
+  static int count(File f) {
+    try { return parse(f.toURI().toString(), read(new FileInputStream(f))).size(); } catch (IOException e) { return 0; }
+  }
   static final Pattern TVG_NAME = Pattern.compile("tvg-name=\"([^\"]+)\"");
   static List<Channel> parse(String address, String text) {
+    if (text.startsWith("\uFEFF")) text = text.substring(1);
     LinkedHashMap<String, Channel> found = new LinkedHashMap<>();
     Map<String, String> headers = new HashMap<>();
-    if (text.contains("#EXT-X-")) {  // a stream itself, not a list of channels
+    if (text.contains("#EXT-X-")) {
+      if (!address.startsWith("http")) return new ArrayList<>();  // a stream itself, not a list of channels
       String s = address.replaceAll("[?#].*", "").replaceAll("^https?://", "");
       add(found, s.length() > 40 ? s.substring(0, 40) + "…" : s, address, headers);
       return new ArrayList<>(found.values());
@@ -152,7 +171,7 @@ class Channels {
       else if (!line.startsWith("#")) {
         try {
           String url = new URL(new URL(address), line).toString();
-          add(found, name == null || name.isEmpty() ? "Channel " + (found.size() + 1) : name, url, headers);
+          if (url.startsWith("http")) add(found, name == null || name.isEmpty() ? "Channel " + (found.size() + 1) : name, url, headers);
         } catch (MalformedURLException e) { /* not a web stream */ }
         name = null; headers = new HashMap<>();
         if (found.size() >= MAX_PLAYLIST) break;

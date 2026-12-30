@@ -77,7 +77,7 @@ public class MainActivity extends Activity {
     address.setText(u);
     addNote.setText("Press Add to use this link.");
   }
-  @Override protected void onStart() { super.onStart(); tune(now, null); if (screen == Screen.SETTINGS) info.setVisibility(View.GONE); }
+  @Override protected void onStart() { super.onStart(); channels.loadMine(); refreshNow(); tune(now, null); if (screen == Screen.SETTINGS) info.setVisibility(View.GONE); }
   @Override protected void onStop() { super.onStop(); stopPlayer(); }
 
   // ---- Views
@@ -291,7 +291,7 @@ public class MainActivity extends Activity {
     ScrollView sc = new ScrollView(this); sc.setFocusable(false); LinearLayout l = column(); sc.addView(l);
     l.setPadding(0, dp(10), 0, dp(10));
 
-    section(l, "Add your own links", "Enter the address of an .m3u playlist or a single .m3u8 stream. Its channels appear under My links.");
+    section(l, "Add your own links", "Enter the address of an .m3u playlist or a single .m3u8 stream. Its channels appear under My links. You can also copy an .m3u file into this app’s folder on the box.");
     LinearLayout add = new LinearLayout(this); add.setGravity(Gravity.CENTER_VERTICAL);
     address = new EditText(this); address.setHint("https://example.com/list.m3u"); address.setTextSize(18); address.setSingleLine();
     address.setTextColor(LIGHT); address.setHintTextColor(0xFF8FA1AD); address.setPadding(dp(14), 0, dp(14), 0);
@@ -309,6 +309,14 @@ public class MainActivity extends Activity {
     addNote = text("", 16, AMBER, false); addNote.setPadding(dp(2), dp(6), 0, dp(6)); l.addView(addNote);
     for (final String p : channels.playlists())
       item(l, p, "Remove", () -> { channels.removePlaylist(p); refreshNow(); openSettings(); });
+
+    for (final java.io.File file : channels.files()) {
+      int n = Channels.count(file);
+      item(l, file.getName() + "   ·   " + (n == 0 ? "no channels found" : n + (n == 1 ? " channel" : " channels")), "Remove", () -> {
+        if (!file.delete()) Toast.makeText(this, "Couldn’t remove that file.", Toast.LENGTH_LONG).show();
+        channels.loadMine(); refreshNow(); openSettings();
+      });
+    }
 
     section(l, "Hidden channels", null);
     List<String> hidden = new ArrayList<>(channels.set("hidden")); Collections.sort(hidden);
@@ -362,7 +370,7 @@ public class MainActivity extends Activity {
   /** After the list changes, point at the new copy of the current channel. */
   void refreshNow() {
     Channel c = channels.find(now.name);
-    if (c != null) now = c; else tune(channels.built.get(0), null);
+    if (c != null) now = c; else { now = channels.built.get(0); group = now.group; if (player != null) tune(now, null); }
     if (!channels.groups().contains(group)) group = now.group;
   }
   void refresh(final boolean asked) {
