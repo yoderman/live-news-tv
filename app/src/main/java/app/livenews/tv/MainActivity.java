@@ -51,7 +51,7 @@ public class MainActivity extends Activity {
   List<Link> queue = new ArrayList<>();
   int at;
   ExoPlayer player;
-  boolean started, retriedLive, okHeld;
+  boolean started, retriedLive, okHeld, listFromBack;
   long since, bufferingSince, playingSince;
 
   @Override protected void onCreate(Bundle b) {
@@ -147,7 +147,7 @@ public class MainActivity extends Activity {
     LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -1, 1); cp.leftMargin = dp(12);
     cols.addView(channelScroll, cp);
     picker.addView(cols, new LinearLayout.LayoutParams(-1, 0, 1));
-    picker.addView(text("OK plays. Hold OK for options.", 15, 0xFFB4C2CC, false));
+    picker.addView(text("OK plays. Hold OK for options. Right returns to the video.", 15, 0xFFB4C2CC, false));
     root.addView(picker, new FrameLayout.LayoutParams(dp(480), -1)); picker.setVisibility(View.GONE);
 
     card = column(); card.setBackground(box(GROUND, dp(9))); card.setPadding(dp(15), dp(15), dp(15), dp(15));
@@ -172,6 +172,7 @@ public class MainActivity extends Activity {
   // ---- Picker
 
   void openPicker() {
+    listFromBack = false;
     if (now != null && !channels.visible(group).contains(now) && channels.visible(now.group).contains(now)) group = now.group;
     clock.setText(DateFormat.getTimeFormat(this).format(new Date()));
     show(Screen.PICK);
@@ -215,7 +216,11 @@ public class MainActivity extends Activity {
       TextView t = button((i + 1) + "   " + c.name + (c == now ? "   ▶" : ""), ROW, c == now ? AMBER : LIGHT, () -> { if (c != now || player == null) tune(c, null); else watch(); });
       t.setTag(c); t.setId(View.generateViewId());
       if (g != null) t.setNextFocusLeftId(g.getId());
-      t.setNextFocusRightId(t.getId());
+      t.setOnKeyListener((v, k, e) -> {
+        if (k != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) { if (player == null) tune(now, null); else watch(); }
+        return true;
+      });
       if (i == 0) t.setNextFocusUpId(t.getId());
       if (i == list.size() - 1) t.setNextFocusDownId(t.getId());
       t.setOnLongClickListener(v -> { openMenu(c); return true; });
@@ -408,7 +413,7 @@ public class MainActivity extends Activity {
     int i = l.indexOf(now);
     infoNumber.setText(i < 0 ? "" : String.valueOf(i + 1));
     infoName.setText(now.name); infoAbout.setText(now.group + " · " + now.about);
-    infoNear.setText(i < 0 || l.size() < 2 ? "" : "▲  " + l.get((i + l.size() - 1) % l.size()).name + "\n▼  " + l.get((i + 1) % l.size()).name);
+    infoNear.setText(i < 0 || l.size() < 2 ? "OK  All channels" : "▲  " + l.get((i + l.size() - 1) % l.size()).name + "\n▼  " + l.get((i + 1) % l.size()).name + "\nOK  All channels");
     info.setVisibility(View.VISIBLE);
     ui.removeCallbacks(hideInfo); ui.postDelayed(hideInfo, 5000);
   }
@@ -538,9 +543,9 @@ public class MainActivity extends Activity {
   @Override public void onBackPressed() {
     switch (screen) {
       case MENU: case LINKS: back(menuFor); break;
-      case PICK: if (player == null) tune(now, null); else watch(); break;
+      case PICK: if (listFromBack) super.onBackPressed(); else if (player == null) tune(now, null); else watch(); break;
       case SETTINGS: case FAIL: openPicker(); break;
-      default: super.onBackPressed();
+      default: openPicker(); listFromBack = true;  // Back again leaves the app
     }
   }
 }
