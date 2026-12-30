@@ -5,18 +5,19 @@ import android.content.SharedPreferences;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.text.*;
 import java.util.*;
-import java.util.regex.*;
+import app.livenews.tv.Playlist.Channel;
+import app.livenews.tv.Playlist.Link;
 import org.json.*;
 
 /** The channel list, the viewer's own playlists, what they hid or starred, and which links work. */
 class Channels {
   static final String REMOTE = "https://raw.githubusercontent.com/yoderman/live-news-tv/main/app/src/main/assets/channels.json";
-  static final String FAVORITES = "Favorites", ALL = "All", MINE = "My links";
+  static final String FAVORITES = "Favorites", ALL = "All", MINE = Playlist.MINE;
   static final long RETRY_AFTER = 6 * 3600_000L;
-  static final int MAX_BYTES = 8_000_000, MAX_PLAYLIST = 500;
-  static class Link { String url, name; int height; final Map<String, String> headers = new HashMap<>(); }
-  static class Channel { String name, group, about; final List<Link> links = new ArrayList<>(); }
+  static final int MAX_BYTES = 24_000_000;
+  static final String[] SORTS = {"A to Z", "Playlist order", "Best picture first"};
 
   final Context context;
   final SharedPreferences prefs;
@@ -71,7 +72,7 @@ class Channels {
   /** Takes a downloaded built-in list if it is newer. */
   boolean take(String json) throws JSONException {
     if (!useIfNewer(json)) return false;
-    write(cache(), json); loadMine();
+    write(cache(), json); loaded = null; loadMine();
     return true;
   }
   /** Blocking: call off the main thread. Follows redirects between http and https. */
@@ -100,37 +101,92 @@ class Channels {
     return r;
   }
   File copy(String address) { return new File(context.getFilesDir(), "list-" + Integer.toHexString(address.hashCode()) + ".m3u"); }
-  int addPlaylist(String address, String text) {
-    int found = parse(address, text).size();
-    if (found == 0) return 0;
+  /** The channels, links and unplayable web pages in the text; adds it unless there are no channels. */
+  int[] addPlaylist(String address, String text) {
+    Playlist found = new Playlist().add(address, text);
+    int[] counts = {found.channels.size(), found.links, found.pages};
+    if (counts[0] == 0) return counts;
     List<String> p = playlists();
     if (!p.contains(address)) p.add(address);
     prefs.edit().putString("playlists", new JSONArray(p).toString()).apply();
-    write(copy(address), text); loadMine();
-    return found;
+    write(copy(address), text); loaded = null; loadMine();
+    return counts;
   }
   void removePlaylist(String address) {
     List<String> p = playlists(); p.remove(address);
     prefs.edit().putString("playlists", new JSONArray(p).toString()).apply();
-    copy(address).delete(); loadMine();
+    copy(address).delete(); loaded = null; loadMine();
   }
+  private String loaded;
   void loadMine() {
-    LinkedHashMap<String, Channel> byName = new LinkedHashMap<>();
+    StringBuilder now = new StringBuilder(playlists().toString());
+    for (File f : files()) now.append(f.getName()).append(f.length()).append('/').append(f.lastModified());
+    if (now.toString().equals(loaded)) return;  // reading thousands of channels takes a moment
+    loaded = now.toString();
+    Playlist all = new Playlist();
     for (String address : playlists()) {
-      try {
-        for (Channel c : parse(address, read(new FileInputStream(copy(address))))) for (Link l : c.links) add(byName, c.name, l.url, l.headers);
-      } catch (IOException e) { /* its saved copy is gone: Settings can fetch it again */ }
+      try { all.add(address, read(new FileInputStream(copy(address)))); } catch (IOException e) { /* its saved copy is gone: Settings can fetch it again */ }
     }
     for (File f : files()) {
-      try {
-        for (Channel c : parse(f.toURI().toString(), read(new FileInputStream(f)))) for (Link l : c.links) add(byName, c.name, l.url, l.headers);
-      } catch (IOException e) { /* unreadable: Settings shows it with no channels */ }
+      try { all.add(f.toURI().toString(), read(new FileInputStream(f))); } catch (IOException e) { /* unreadable: Settings shows it with no channels */ }
     }
-    mine = new ArrayList<>(byName.values());
-    // A name also in the built-in list gets a suffix, so stars, hiding and saved links stay separate.
     Set<String> names = new HashSet<>();
     for (Channel c : built) names.add(c.name);
-    for (Channel c : mine) if (names.contains(c.name)) c.name += " (mine)";
+    mine = all.finish(names);
+    if (!categories().containsKey(category())) setCategory("");
+    sortMine();
+  }
+
+  // Sorting and narrowing down My links.
+  String search = "";
+  int sort() { return prefs.getInt("sort", 0) % SORTS.length; }
+  void nextSort() { prefs.edit().putInt("sort", (sort() + 1) % SORTS.length).apply(); sortMine(); }
+  private void sortMine() {
+    final int by = sort();
+    final Collator abc = Collator.getInstance();
+    final Map<Channel, CollationKey> keys = new HashMap<>();
+    if (by != 1) for (Channel c : mine) keys.put(c, abc.getCollationKey(c.name));
+    List<Channel> r = new ArrayList<>(mine);
+    Collections.sort(r, (a, b) -> {
+      if (by == 1) return a.order - b.order;
+      int d = by == 2 ? b.height() - a.height() : 0;
+      return d != 0 ? d : keys.get(a).compareTo(keys.get(b));
+    });
+    mine = r;
+  }
+  /** The chosen category, or "" for all of them. */
+  String category() { return prefs.getString("category", ""); }
+  void setCategory(String c) { prefs.edit().putString("category", c).apply(); }
+  /** Categories that aren't hidden, with how many channels each has; "" counts every channel. */
+  Map<String, Integer> categories() {
+    Map<String, Integer> r = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    Set<String> hide = set("hidden"), away = set("hiddenCategories");
+    r.put("", 0);
+    for (Channel c : mine) {
+      if (hide.contains(c.name)) continue;
+      boolean any = false;
+      for (String g : c.categories) if (!away.contains(g)) { any = true; Integer n = r.get(g); r.put(g, n == null ? 1 : n + 1); }
+      if (any) r.put("", r.get("") + 1);
+    }
+    return r;
+  }
+  private List<Channel> narrowed() {
+    List<Channel> r = new ArrayList<>();
+    Set<String> hide = set("hidden"), away = set("hiddenCategories");
+    String category = search.isEmpty() ? category() : "";
+    String[] words = search.toLowerCase(Locale.US).trim().split("\\s+");
+    next: for (Channel c : mine) {
+      if (hide.contains(c.name) || away.containsAll(c.categories)) continue;
+      if (!category.isEmpty()) {
+        boolean in = false;
+        for (String g : c.categories) in |= g.equalsIgnoreCase(category);
+        if (!in) continue;
+      }
+      String name = c.name.toLowerCase(Locale.US);
+      for (String w : words) if (!name.contains(w)) continue next;
+      r.add(c);
+    }
+    return r;
   }
   /** Playlist files copied into the app's own folder on the box. */
   List<File> files() {
@@ -142,49 +198,7 @@ class Channels {
     return r;
   }
   static int count(File f) {
-    try { return parse(f.toURI().toString(), read(new FileInputStream(f))).size(); } catch (IOException e) { return 0; }
-  }
-  static final Pattern TVG_NAME = Pattern.compile("tvg-name=\"([^\"]+)\"");
-  static List<Channel> parse(String address, String text) {
-    if (text.startsWith("\uFEFF")) text = text.substring(1);
-    LinkedHashMap<String, Channel> found = new LinkedHashMap<>();
-    Map<String, String> headers = new HashMap<>();
-    if (text.contains("#EXT-X-")) {
-      if (!address.startsWith("http")) return new ArrayList<>();  // a stream itself, not a list of channels
-      String s = address.replaceAll("[?#].*", "").replaceAll("^https?://", "");
-      add(found, s.length() > 40 ? s.substring(0, 40) + "…" : s, address, headers);
-      return new ArrayList<>(found.values());
-    }
-    if (!text.contains("#EXTM3U") && !text.contains("#EXTINF")) return new ArrayList<>();
-    String name = null;
-    for (String raw : text.split("\r?\n")) {
-      String line = raw.trim();
-      if (line.isEmpty()) continue;
-      if (line.startsWith("#EXTINF")) {
-        int comma = line.indexOf(',', Math.max(line.lastIndexOf('"'), 0));
-        name = comma >= 0 ? line.substring(comma + 1).trim() : "";
-        Matcher m = TVG_NAME.matcher(line);
-        if (name.isEmpty() && m.find()) name = m.group(1);
-        headers = new HashMap<>();
-      } else if (line.startsWith("#EXTVLCOPT:http-referrer=")) headers.put("Referer", line.substring(25));
-      else if (line.startsWith("#EXTVLCOPT:http-user-agent=")) headers.put("User-Agent", line.substring(27));
-      else if (!line.startsWith("#")) {
-        try {
-          String url = new URL(new URL(address), line).toString();
-          if (url.startsWith("http")) add(found, name == null || name.isEmpty() ? "Channel " + (found.size() + 1) : name, url, headers);
-        } catch (MalformedURLException e) { /* not a web stream */ }
-        name = null; headers = new HashMap<>();
-        if (found.size() >= MAX_PLAYLIST) break;
-      }
-    }
-    return new ArrayList<>(found.values());
-  }
-  static void add(Map<String, Channel> to, String name, String url, Map<String, String> headers) {
-    Channel c = to.get(name);
-    if (c == null) { c = new Channel(); c.name = name; c.group = MINE; c.about = "From your playlist"; to.put(name, c); }
-    for (Link l : c.links) if (l.url.equals(url)) return;
-    Link l = new Link(); l.url = url; l.name = "Link " + (c.links.size() + 1); l.headers.putAll(headers);
-    c.links.add(l);
+    try { return new Playlist().add(f.toURI().toString(), read(new FileInputStream(f))).channels.size(); } catch (IOException e) { return 0; }
   }
 
   List<Channel> all() { List<Channel> r = new ArrayList<>(built); r.addAll(mine); return r; }
@@ -202,10 +216,12 @@ class Channels {
     for (Channel c : all()) g.add(c.group);
     return new ArrayList<>(g);
   }
+  /** All holds the built-in channels only: a big playlist would bury them. */
   List<Channel> visible(String group) {
+    if (group.equals(MINE)) return narrowed();
     List<Channel> r = new ArrayList<>();
     Set<String> hide = set("hidden"), fav = set("favorites");
-    for (Channel c : all()) if (!hide.contains(c.name) && (group.equals(ALL) || (group.equals(FAVORITES) ? fav.contains(c.name) : c.group.equals(group)))) r.add(c);
+    for (Channel c : all()) if (!hide.contains(c.name) && (group.equals(ALL) ? !c.group.equals(MINE) : (group.equals(FAVORITES) ? fav.contains(c.name) : c.group.equals(group)))) r.add(c);
     return r;
   }
 

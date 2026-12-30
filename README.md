@@ -12,3 +12,6 @@ Install: `adb install -r LiveNews.apk`
 
 Your own playlists: add an address in Settings, or copy a file with
 `adb push list.m3u /sdcard/Android/data/app.livenews.tv/files/` and reopen the app.
+
+A channel that appears more than once in your playlists shows once, with every copy as a link, best picture first.
+My links can be searched, sorted, and narrowed to one category.

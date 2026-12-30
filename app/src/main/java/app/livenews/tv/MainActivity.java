@@ -23,8 +23,9 @@ import androidx.media3.datasource.*;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
-import app.livenews.tv.Channels.Channel;
-import app.livenews.tv.Channels.Link;
+import androidx.recyclerview.widget.*;
+import app.livenews.tv.Playlist.Channel;
+import app.livenews.tv.Playlist.Link;
 import java.util.*;
 
 @OptIn(markerClass = UnstableApi.class)
@@ -32,7 +33,8 @@ public class MainActivity extends Activity {
   static final String UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
   static final int GROUND = 0xFF101A21, ROW = 0xFF1A2831, BUTTON = 0xFF22333F, GROUP = 0xFF2C414F, LIGHT = 0xFFF3F6F8, SOFT = 0xFFC3CFD7, AMBER = 0xFFFFC45C;
   static final long START_LIMIT = 10_000, STALL_LIMIT = 12_000, STEADY = 60_000;
-  enum Screen { WATCH, PICK, MENU, LINKS, FAIL, SETTINGS }
+  enum Screen { WATCH, PICK, MENU, LINKS, FILTER, SEARCH, FAIL, SETTINGS;
+    boolean card() { return this == MENU || this == LINKS || this == FILTER || this == SEARCH; } }
 
   final Handler ui = new Handler(Looper.getMainLooper());
   Channels channels;
@@ -40,8 +42,10 @@ public class MainActivity extends Activity {
   FrameLayout root;
   PlayerView video;
   LinearLayout info, picker, groupCol, card, full;
-  LinearLayout channelCol;
-  ScrollView channelScroll;
+  LinearLayout tools;
+  TextView searchButton, filterButton, listNote;
+  RecyclerView channelList;
+  List<Channel> listed = new ArrayList<>();
   TextView infoName, infoAbout, infoNear, infoNumber, status, clock;
   EditText address;
   TextView addNote;
@@ -52,7 +56,7 @@ public class MainActivity extends Activity {
   List<Link> queue = new ArrayList<>();
   int at;
   ExoPlayer player;
-  boolean started, retriedLive, okHeld, listFromBack, filling;
+  boolean started, retriedLive, asFile, okHeld, listFromBack, filling;
   long since, bufferingSince, playingSince;
 
   @Override protected void onCreate(Bundle b) {
@@ -142,12 +146,23 @@ public class MainActivity extends Activity {
     clock = text("", 17, 0xFFB4C2CC, false); top.addView(clock);
     picker.addView(top);
     LinearLayout cols = new LinearLayout(this); cols.setPadding(0, dp(12), 0, dp(10));
-    groupCol = column(); channelCol = column();
-    channelScroll = new ScrollView(this); channelScroll.setVerticalScrollBarEnabled(false); channelScroll.setFocusable(false);
-    channelScroll.addView(channelCol);
+    groupCol = column();
+    channelList = new RecyclerView(this); channelList.setLayoutManager(new LinearLayoutManager(this)); channelList.setItemAnimator(null);
+    channelList.setFocusable(false); channelList.setAdapter(new Rows());
+    tools = new LinearLayout(this);
+    searchButton = button("", GROUP, LIGHT, this::openSearch); searchButton.setId(View.generateViewId());
+    filterButton = button("", GROUP, LIGHT, this::openFilter); filterButton.setId(View.generateViewId());
+    for (TextView t : new TextView[] {searchButton, filterButton}) t.setNextFocusUpId(t.getId());
+    filterButton.setNextFocusRightId(filterButton.getId());
+    tools.addView(searchButton, new LinearLayout.LayoutParams(dp(94), dp(39)));
+    LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(0, dp(39), 1); fp.leftMargin = dp(6); tools.addView(filterButton, fp);
+    listNote = text("", 18, SOFT, false); listNote.setPadding(dp(6), dp(8), 0, 0);
+    LinearLayout right = column();
+    LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-1, -2); tp.bottomMargin = dp(8);
+    right.addView(tools, tp); right.addView(listNote); right.addView(channelList, new LinearLayout.LayoutParams(-1, 0, 1));
     cols.addView(groupCol, new LinearLayout.LayoutParams(dp(122), -1));
     LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -1, 1); cp.leftMargin = dp(12);
-    cols.addView(channelScroll, cp);
+    cols.addView(right, cp);
     picker.addView(cols, new LinearLayout.LayoutParams(-1, 0, 1));
     picker.addView(text("OK plays. Hold OK for options. Right returns to the video.", 15, 0xFFB4C2CC, false));
     root.addView(picker, new FrameLayout.LayoutParams(dp(480), -1)); picker.setVisibility(View.GONE);
@@ -163,8 +178,8 @@ public class MainActivity extends Activity {
 
   void show(Screen s) {
     screen = s;
-    picker.setVisibility(s == Screen.PICK || s == Screen.MENU || s == Screen.LINKS ? View.VISIBLE : View.GONE);
-    card.setVisibility(s == Screen.MENU || s == Screen.LINKS ? View.VISIBLE : View.GONE);
+    picker.setVisibility(s == Screen.PICK || s.card() ? View.VISIBLE : View.GONE);
+    card.setVisibility(s.card() ? View.VISIBLE : View.GONE);
     full.setVisibility(s == Screen.FAIL || s == Screen.SETTINGS ? View.VISIBLE : View.GONE);
     // Focus stays inside whatever is on top.
     picker.setDescendantFocusability(s == Screen.PICK ? ViewGroup.FOCUS_AFTER_DESCENDANTS : ViewGroup.FOCUS_BLOCK_DESCENDANTS);
@@ -175,7 +190,8 @@ public class MainActivity extends Activity {
 
   void openPicker() {
     listFromBack = false;
-    if (now != null && !channels.visible(group).contains(now) && channels.visible(Channels.ALL).contains(now)) group = Channels.ALL;
+    if (now != null && !channels.visible(group).contains(now) && !(group.equals(Channels.MINE) && now.group.equals(Channels.MINE)))
+      group = now.group.equals(Channels.MINE) ? Channels.MINE : Channels.ALL;
     clock.setText(DateFormat.getTimeFormat(this).format(new Date()));
     fillGroups(); fillChannels();  // while still hidden, so nothing takes focus early
     filling = true; show(Screen.PICK); filling = false;
@@ -208,39 +224,135 @@ public class MainActivity extends Activity {
   }
   View groupView() { return groupCol.findViewWithTag(group); }
   void fillChannels() {
-    channelCol.removeAllViews(); channelScroll.scrollTo(0, 0);
-    List<Channel> list = channels.visible(group);
+    listed = channels.visible(group);
+    boolean mine = group.equals(Channels.MINE);
+    tools.setVisibility(mine ? View.VISIBLE : View.GONE);
+    searchButton.setText(channels.search.isEmpty() ? "Search" : "“" + channels.search + "”");
+    String category = channels.search.isEmpty() ? channels.category() : "";
+    filterButton.setText((category.isEmpty() ? "All categories" : category) + "  ·  " + String.format(Locale.US, "%,d", listed.size()));
+    listNote.setVisibility(listed.isEmpty() ? View.VISIBLE : View.GONE);
+    listNote.setText(group.equals(Channels.FAVORITES) ? "No favorites yet. Hold OK on a channel to add it."
+        : mine && !channels.search.isEmpty() ? "No channel names match that search." : "Every channel here is hidden. Settings can bring them back.");
     View g = groupView();
-    if (list.isEmpty()) {
-      TextView t = text(group.equals(Channels.FAVORITES) ? "No favorites yet. Hold OK on a channel to add it." : "Every channel here is hidden. Settings can bring them back.", 18, SOFT, false);
-      t.setPadding(dp(6), dp(8), 0, 0); channelCol.addView(t);
+    if (g != null) searchButton.setNextFocusLeftId(g.getId());
+    channelList.getAdapter().notifyDataSetChanged();
+    channelList.scrollToPosition(0);
+  }
+  /** Only the rows on screen exist, so a list of thousands stays quick. */
+  class Rows extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+    @Override public int getItemCount() { return listed.size(); }
+    @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int type) {
+      TextView t = button("", ROW, LIGHT, () -> { }); t.setId(View.generateViewId());
+      RecyclerView.LayoutParams p = new RecyclerView.LayoutParams(-1, dp(45)); p.bottomMargin = dp(5); t.setLayoutParams(p);
+      return new RecyclerView.ViewHolder(t) { };
     }
-    for (int i = 0; i < list.size(); i++) {
-      final Channel c = list.get(i);
-      TextView t = button((i + 1) + "   " + c.name + (c == now ? "   ▶" : ""), ROW, c == now ? AMBER : LIGHT, () -> { if (c != now || player == null) tune(c, null); else watch(); });
-      t.setTag(c); t.setId(View.generateViewId());
-      if (g != null) t.setNextFocusLeftId(g.getId());
+    @Override public void onBindViewHolder(RecyclerView.ViewHolder h, int i) {
+      final Channel c = listed.get(i); final TextView t = (TextView) h.itemView;
+      final int color = c == now ? AMBER : LIGHT, height = c.group.equals(Channels.MINE) ? c.height() : 0;
+      t.setText((i + 1) + "   " + c.name + (height > 0 ? "  ·  " + height + "p" : "") + (c == now ? "   ▶" : ""));
+      t.setTextColor(t.isFocused() ? GROUND : color);
+      t.setOnFocusChangeListener((v, has) -> t.setTextColor(has ? GROUND : color));
+      t.setOnClickListener(v -> { if (c != now || player == null) tune(c, null); else watch(); });
+      t.setOnLongClickListener(v -> { openMenu(c); return true; });
+      View g = groupView();
+      t.setNextFocusLeftId(g == null ? View.NO_ID : g.getId());
+      t.setNextFocusUpId(i > 0 ? View.NO_ID : group.equals(Channels.MINE) ? searchButton.getId() : t.getId());
+      t.setNextFocusDownId(i == listed.size() - 1 ? t.getId() : View.NO_ID);
       t.setOnKeyListener((v, k, e) -> {
         if (k != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
         if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) { if (player == null) tune(now, null); else watch(); }
         return true;
       });
-      if (i == 0) t.setNextFocusUpId(t.getId());
-      if (i == list.size() - 1) t.setNextFocusDownId(t.getId());
-      t.setOnLongClickListener(v -> { openMenu(c); return true; });
-      channelCol.addView(t, row(45, 5));
     }
   }
+  int focusing;
   void focusChannel(final Channel c) {
-    View v = c == null ? null : channelCol.findViewWithTag(c);
-    if (v == null && channelCol.getChildCount() > 0 && channelCol.getChildAt(0).isFocusable()) v = channelCol.getChildAt(0);
-    if (v == null) v = groupView();
-    if (v != null) v.requestFocus();
+    if (listed.isEmpty()) {
+      View v = group.equals(Channels.MINE) ? searchButton : groupView();
+      if (v != null) v.requestFocus();
+      return;
+    }
+    int at = Math.max(0, listed.indexOf(c));
+    ((LinearLayoutManager) channelList.getLayoutManager()).scrollToPositionWithOffset(at, at < 3 ? at * dp(50) : dp(100));
+    filling = true;  // the row exists only after the next layout; until then a stray focus must not switch groups
+    focusRow(at, ++focusing, 5);
+  }
+  void focusRow(int at, int turn, int tries) {
+    channelList.post(() -> {
+      if (turn != focusing) return;
+      RecyclerView.ViewHolder h = screen == Screen.PICK ? channelList.findViewHolderForAdapterPosition(at) : null;
+      if (h == null && screen == Screen.PICK && tries > 0) { focusRow(at, turn, tries - 1); return; }
+      if (h != null) h.itemView.requestFocus();
+      filling = false;
+    });
+  }
+
+  // ---- Finding channels in My links
+
+  void openFilter() {
+    card.removeAllViews(); heading("Sort and categories"); menuFor = now;
+    final TextView[] sort = new TextView[1];
+    sort[0] = button("Sort: " + Channels.SORTS[channels.sort()], GROUP, LIGHT, () -> { channels.nextSort(); sort[0].setText("Sort: " + Channels.SORTS[channels.sort()]); fillChannels(); });
+    card.addView(sort[0], row(45, 8));
+    ScrollView sc = new ScrollView(this); sc.setFocusable(false); sc.setVerticalScrollBarEnabled(false);
+    LinearLayout list = column(); sc.addView(list);
+    View focus = sort[0]; int n = 0;
+    for (Map.Entry<String, Integer> e : channels.categories().entrySet()) {
+      final String g = e.getKey(); boolean on = channels.search.isEmpty() && g.equalsIgnoreCase(channels.category());
+      TextView t = button((g.isEmpty() ? "All categories" : g) + "   ·   " + String.format(Locale.US, "%,d", e.getValue()), BUTTON, on ? AMBER : LIGHT,
+          () -> { channels.setCategory(g); channels.search = ""; back(null); });
+      if (!g.isEmpty()) t.setOnLongClickListener(v -> {
+        Set<String> s = channels.set("hiddenCategories"); s.add(g);
+        channels.prefs.edit().putStringSet("hiddenCategories", s).apply();
+        if (g.equalsIgnoreCase(channels.category())) channels.setCategory("");
+        fillChannels(); openFilter();
+        Toast.makeText(this, g + " is hidden. Settings can bring it back.", Toast.LENGTH_LONG).show();
+        return true;
+      });
+      list.addView(t, row(45, 6)); n++;
+      if (on) focus = t;
+    }
+    card.addView(sc, new LinearLayout.LayoutParams(-1, dp(Math.min(51 * n, 306))));
+    TextView hint = text("Hold OK on a category to hide it.", 15, SOFT, false); hint.setPadding(dp(12), dp(8), 0, 0); card.addView(hint);
+    show(Screen.FILTER); focus.requestFocus();
+  }
+  void openSearch() {
+    card.removeAllViews(); heading("Search My links"); menuFor = now;
+    final EditText e = new EditText(this); field(e, "Channel name", InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEARCH);
+    e.setText(channels.search); e.setSelection(e.length());
+    final Runnable go = () -> {
+      channels.search = e.getText().toString().trim();
+      ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(e.getWindowToken(), 0);
+      back(null);
+    };
+    e.setOnEditorActionListener((v, action, k) -> {
+      if (action != EditorInfo.IME_ACTION_SEARCH && action != EditorInfo.IME_ACTION_DONE) return false;
+      go.run(); return true;
+    });
+    card.addView(e, row(45, 8));
+    card.addView(button("Search", GROUP, LIGHT, go), row(45, 6));
+    card.addView(button("Clear search", BUTTON, LIGHT, () -> { e.setText(""); go.run(); }), row(45, 0));
+    // At the top, so the on-screen keyboard doesn't cover it.
+    ((FrameLayout.LayoutParams) card.getLayoutParams()).gravity = Gravity.TOP;
+    ((FrameLayout.LayoutParams) card.getLayoutParams()).topMargin = dp(28);
+    show(Screen.SEARCH); e.requestFocus();
+    ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE)).showSoftInput(e, 0);
+  }
+  void field(EditText e, String hint, int type, int action) {
+    e.setHint(hint); e.setTextSize(18); e.setSingleLine();
+    e.setTextColor(LIGHT); e.setHintTextColor(0xFF8FA1AD); e.setPadding(dp(14), 0, dp(14), 0);
+    e.setInputType(type); e.setImeOptions(action);
+    StateListDrawable bg = new StateListDrawable();
+    GradientDrawable f = box(ROW, dp(6)); f.setStroke(dp(2), AMBER);
+    bg.addState(new int[] {android.R.attr.state_focused}, f); bg.addState(new int[0], box(ROW, dp(6)));
+    e.setBackground(bg);
   }
 
   // ---- Options
 
-  void heading(String s) { TextView t = text(s, 24, LIGHT, true); t.setPadding(dp(12), 0, dp(12), dp(8)); t.setSingleLine(); t.setEllipsize(TextUtils.TruncateAt.END); card.addView(t); }
+  void heading(String s) {
+    FrameLayout.LayoutParams at = (FrameLayout.LayoutParams) card.getLayoutParams(); at.gravity = Gravity.CENTER_VERTICAL; at.topMargin = 0;
+    TextView t = text(s, 24, LIGHT, true); t.setPadding(dp(12), 0, dp(12), dp(8)); t.setSingleLine(); t.setEllipsize(TextUtils.TruncateAt.END); card.addView(t); }
   void openMenu(final Channel c) {
     if (screen != Screen.PICK && screen != Screen.LINKS) { openPicker(); }
     card.removeAllViews(); heading(c.name);
@@ -302,14 +414,8 @@ public class MainActivity extends Activity {
 
     section(l, "Add your own links", "Enter the address of an .m3u playlist or a single .m3u8 stream. Its channels appear under My links. You can also copy an .m3u file into this app’s folder on the box.");
     LinearLayout add = new LinearLayout(this); add.setGravity(Gravity.CENTER_VERTICAL);
-    address = new EditText(this); address.setHint("https://example.com/list.m3u"); address.setTextSize(18); address.setSingleLine();
-    address.setTextColor(LIGHT); address.setHintTextColor(0xFF8FA1AD); address.setPadding(dp(14), 0, dp(14), 0);
-    address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-    address.setImeOptions(EditorInfo.IME_ACTION_DONE);
-    StateListDrawable bg = new StateListDrawable();
-    GradientDrawable f = box(ROW, dp(6)); f.setStroke(dp(2), AMBER);
-    bg.addState(new int[] {android.R.attr.state_focused}, f); bg.addState(new int[0], box(ROW, dp(6)));
-    address.setBackground(bg);
+    address = new EditText(this);
+    field(address, "https://example.com/list.m3u", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, EditorInfo.IME_ACTION_DONE);
     address.setOnEditorActionListener((v, action, e) -> { if (action == EditorInfo.IME_ACTION_DONE) { addAddress(); return true; } return false; });
     add.addView(address, new LinearLayout.LayoutParams(0, dp(45), 1));
     LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-2, dp(45)); bp.leftMargin = dp(10);
@@ -333,6 +439,13 @@ public class MainActivity extends Activity {
     for (final String n : hidden) item(l, n, "Show again", () -> {
       Set<String> s = channels.set("hidden"); s.remove(n);
       channels.prefs.edit().putStringSet("hidden", s).apply(); openSettings();
+    });
+
+    List<String> away = new ArrayList<>(channels.set("hiddenCategories")); Collections.sort(away);
+    if (!away.isEmpty()) section(l, "Hidden categories", null);
+    for (final String n : away) item(l, n, "Show again", () -> {
+      Set<String> s = channels.set("hiddenCategories"); s.remove(n);
+      channels.prefs.edit().putStringSet("hiddenCategories", s).apply(); openSettings();
     });
 
     section(l, "Channel links", "The app checks for a newer list each day.");
@@ -367,10 +480,12 @@ public class MainActivity extends Activity {
       final String got = text, wrong = why;
       ui.post(() -> {
         if (isDestroyed()) return;
-        int n = got == null ? -1 : channels.addPlaylist(u, got);
+        int[] found = got == null ? new int[] {-1, 0, 0} : channels.addPlaylist(u, got);
+        int n = found[0];
         if (n > 0) refreshNow();
         if (screen == Screen.SETTINGS && n > 0) openSettings();
-        String say = n > 0 ? "Added " + n + (n == 1 ? " channel" : " channels") + ". Find " + (n == 1 ? "it" : "them") + " under My links."
+        String say = n > 0 ? String.format(Locale.US, "Added %,d %s", n, n == 1 ? "channel" : "channels")
+            + (found[1] > n ? String.format(Locale.US, " with %,d links", found[1]) : "") + (found[2] > 0 ? String.format(Locale.US, ". Left out %,d YouTube or Twitch pages", found[2]) : "") + ". Find " + (n == 1 ? "it" : "them") + " under My links."
             : n == 0 ? "That link opened, but it isn’t an .m3u playlist or stream." : "Couldn’t open that link: " + wrong + ".";
         if (screen == Screen.SETTINGS) addNote.setText(say); else Toast.makeText(this, say, Toast.LENGTH_LONG).show();
       });
@@ -438,7 +553,8 @@ public class MainActivity extends Activity {
     if (screen != Screen.SETTINGS) watch();
     play();
   }
-  void play() {
+  void play() { asFile = false; open(); }
+  void open() {
     stopPlayer();
     if (at >= queue.size()) { fail(); return; }
     final Link l = queue.get(at);
@@ -466,6 +582,8 @@ public class MainActivity extends Activity {
         if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && !retriedLive) {
           retriedLive = true; p.seekToDefaultPosition(); p.prepare(); return;
         }
+        // Many playlists give plain video streams with no file ending: not HLS after all, so let the player work it out.
+        if (e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED && !asFile && !started) { asFile = true; open(); return; }
         next();
       }
     });
@@ -473,7 +591,7 @@ public class MainActivity extends Activity {
     MediaItem.Builder m = new MediaItem.Builder().setUri(l.url);
     String path = l.url.replaceAll("[?#].*", "").toLowerCase(Locale.US);
     if (path.endsWith(".mpd")) m.setMimeType(MimeTypes.APPLICATION_MPD);
-    else if (!path.matches(".*\\.(ts|mp4|mkv|aac|mp3|flv)$")) m.setMimeType(MimeTypes.APPLICATION_M3U8);
+    else if (!asFile && !path.matches(".*\\.(ts|mp4|mkv|aac|mp3|flv)$")) m.setMimeType(MimeTypes.APPLICATION_M3U8);
     p.setMediaItem(m.build()); p.setPlayWhenReady(true); p.prepare();
     ui.postDelayed(watchdog, 500);
   }
@@ -549,7 +667,7 @@ public class MainActivity extends Activity {
   }
   @Override public void onBackPressed() {
     switch (screen) {
-      case MENU: case LINKS: back(menuFor); break;
+      case MENU: case LINKS: case FILTER: case SEARCH: back(menuFor); break;
       case PICK: if (listFromBack) super.onBackPressed(); else if (player == null) tune(now, null); else watch(); break;
       case SETTINGS: case FAIL: openPicker(); break;
       default: openPicker(); listFromBack = true;  // Back again leaves the app
