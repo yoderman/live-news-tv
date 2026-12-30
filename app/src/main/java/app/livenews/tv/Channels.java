@@ -12,7 +12,7 @@ import org.json.*;
 /** The channel list, the viewer's own playlists, what they hid or starred, and which links work. */
 class Channels {
   static final String REMOTE = "https://raw.githubusercontent.com/yoderman/live-news-tv/main/app/src/main/assets/channels.json";
-  static final String FAVORITES = "Favorites", MINE = "My links";
+  static final String FAVORITES = "Favorites", ALL = "All", MINE = "My links";
   static final long RETRY_AFTER = 6 * 3600_000L;
   static final int MAX_BYTES = 8_000_000, MAX_PLAYLIST = 500;
   static class Link { String url, name; int height; final Map<String, String> headers = new HashMap<>(); }
@@ -198,14 +198,14 @@ class Channels {
   Channel find(String name) { for (Channel c : all()) if (c.name.equals(name)) return c; return null; }
   List<String> groups() {
     LinkedHashSet<String> g = new LinkedHashSet<>();
-    g.add(FAVORITES);
+    g.add(ALL); g.add(FAVORITES);
     for (Channel c : all()) g.add(c.group);
     return new ArrayList<>(g);
   }
   List<Channel> visible(String group) {
     List<Channel> r = new ArrayList<>();
     Set<String> hide = set("hidden"), fav = set("favorites");
-    for (Channel c : all()) if (!hide.contains(c.name) && (group.equals(FAVORITES) ? fav.contains(c.name) : c.group.equals(group))) r.add(c);
+    for (Channel c : all()) if (!hide.contains(c.name) && (group.equals(ALL) || (group.equals(FAVORITES) ? fav.contains(c.name) : c.group.equals(group)))) r.add(c);
     return r;
   }
 

@@ -45,13 +45,14 @@ public class MainActivity extends Activity {
   TextView infoName, infoAbout, infoNear, infoNumber, status, clock;
   EditText address;
   TextView addNote;
+  View addButton;
 
   Channel now;
   String group;
   List<Link> queue = new ArrayList<>();
   int at;
   ExoPlayer player;
-  boolean started, retriedLive, okHeld, listFromBack;
+  boolean started, retriedLive, okHeld, listFromBack, filling;
   long since, bufferingSince, playingSince;
 
   @Override protected void onCreate(Bundle b) {
@@ -62,8 +63,8 @@ public class MainActivity extends Activity {
     Channel last = channels.find(channels.prefs.getString("last", ""));
     if (last == null || channels.in("hidden", last)) last = channels.find("NBC News NOW");
     if (last == null) last = channels.built.get(0);
-    group = channels.prefs.getString("group", last.group);
-    if (!channels.visible(group).contains(last)) group = last.group;
+    group = channels.prefs.getString("view", Channels.ALL);
+    if (!channels.visible(group).contains(last)) group = Channels.ALL;
     now = last;
     refresh(false);
     offer(getIntent());
@@ -76,6 +77,7 @@ public class MainActivity extends Activity {
     openSettings();
     address.setText(u);
     addNote.setText("Press Add to use this link.");
+    addButton.requestFocus();
   }
   @Override protected void onStart() { super.onStart(); channels.loadMine(); refreshNow(); tune(now, null); if (screen == Screen.SETTINGS) info.setVisibility(View.GONE); }
   @Override protected void onStop() { super.onStop(); stopPlayer(); }
@@ -173,13 +175,14 @@ public class MainActivity extends Activity {
 
   void openPicker() {
     listFromBack = false;
-    if (now != null && !channels.visible(group).contains(now) && channels.visible(now.group).contains(now)) group = now.group;
+    if (now != null && !channels.visible(group).contains(now) && channels.visible(Channels.ALL).contains(now)) group = Channels.ALL;
     clock.setText(DateFormat.getTimeFormat(this).format(new Date()));
-    show(Screen.PICK);
-    fillGroups(); fillChannels();
+    fillGroups(); fillChannels();  // while still hidden, so nothing takes focus early
+    filling = true; show(Screen.PICK); filling = false;
     focusChannel(now);
   }
   void fillGroups() {
+    filling = true;  // building the column must not let a passing focus switch groups
     groupCol.removeAllViews();
     for (final String g : channels.groups()) {
       TextView t = button(g, g.equals(group) ? GROUP : GROUND, g.equals(group) ? LIGHT : SOFT, () -> focusChannel(null));
@@ -187,13 +190,14 @@ public class MainActivity extends Activity {
       final View.OnFocusChangeListener paint = t.getOnFocusChangeListener();
       t.setOnFocusChangeListener((v, has) -> {
         paint.onFocusChange(v, has);
-        if (has && !g.equals(group)) { group = g; markGroups(); fillChannels(); }
+        if (has && !filling && screen == Screen.PICK && !g.equals(group)) { group = g; markGroups(); fillChannels(); }
       });
       groupCol.addView(t, row(39, 4));
     }
     TextView s = button("Settings", GROUND, SOFT, this::openSettings);
     LinearLayout.LayoutParams p = row(39, 0); p.topMargin = dp(12);
     groupCol.addView(s, p);
+    filling = false;
   }
   void markGroups() {
     for (int i = 0; i < groupCol.getChildCount(); i++) {
@@ -259,7 +263,7 @@ public class MainActivity extends Activity {
     Channel near = list.isEmpty() ? null : list.get(Math.max(0, Math.min(i, list.size() - 1)));
     if (c == now) {
       stopPlayer();
-      if (near == null) for (Channel x : channels.all()) if (!channels.in("hidden", x)) { near = x; group = x.group; break; }
+      if (near == null) for (Channel x : channels.all()) if (!channels.in("hidden", x)) { near = x; group = Channels.ALL; break; }
       if (near != null) tune(near, null);
       show(Screen.PICK); fillGroups();
     }
@@ -309,7 +313,7 @@ public class MainActivity extends Activity {
     address.setOnEditorActionListener((v, action, e) -> { if (action == EditorInfo.IME_ACTION_DONE) { addAddress(); return true; } return false; });
     add.addView(address, new LinearLayout.LayoutParams(0, dp(45), 1));
     LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-2, dp(45)); bp.leftMargin = dp(10);
-    add.addView(button("Add", GROUP, LIGHT, this::addAddress), bp);
+    addButton = button("Add", GROUP, LIGHT, this::addAddress); add.addView(addButton, bp);
     l.addView(add);
     addNote = text("", 16, AMBER, false); addNote.setPadding(dp(2), dp(6), 0, dp(6)); l.addView(addNote);
     for (final String p : channels.playlists())
@@ -375,8 +379,8 @@ public class MainActivity extends Activity {
   /** After the list changes, point at the new copy of the current channel. */
   void refreshNow() {
     Channel c = channels.find(now.name);
-    if (c != null) now = c; else { now = channels.built.get(0); group = now.group; if (player != null) tune(now, null); }
-    if (!channels.groups().contains(group)) group = now.group;
+    if (c != null) now = c; else { now = channels.built.get(0); group = Channels.ALL; if (player != null) tune(now, null); }
+    if (!channels.groups().contains(group)) group = Channels.ALL;
   }
   void refresh(final boolean asked) {
     if (!asked && System.currentTimeMillis() - channels.prefs.getLong("checked", 0) < 20 * 3600_000L) return;
@@ -427,7 +431,7 @@ public class MainActivity extends Activity {
   }
   void tune(Channel c, Link first) {
     now = c;
-    channels.prefs.edit().putString("last", c.name).putString("group", group).apply();
+    channels.prefs.edit().putString("last", c.name).putString("view", group).apply();
     queue = channels.order(c);
     if (first != null) { queue.remove(first); queue.add(0, first); }
     at = 0;
@@ -448,6 +452,9 @@ public class MainActivity extends Activity {
     final ExoPlayer p = new ExoPlayer.Builder(this).setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, http))).build();
     player = p;
     p.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true);
+    // Captions only when the TV box has them turned on.
+    android.view.accessibility.CaptioningManager cc = (android.view.accessibility.CaptioningManager) getSystemService(Context.CAPTIONING_SERVICE);
+    p.setTrackSelectionParameters(p.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, cc == null || !cc.isEnabled()).build());
     p.addListener(new Player.Listener() {
       @Override public void onRenderedFirstFrame() {
         if (p != player || started) return;
