@@ -19,7 +19,8 @@ class Playlist {
   static final int MAX = 20_000;
   static final Pattern ATTRIBUTE = Pattern.compile("([a-zA-Z-]+)=\"([^\"]*)\"");
   static final Pattern CIRCLED = Pattern.compile("[\\u24B6-\\u24E9]");
-  static final Pattern NOTE = Pattern.compile("(?i)\\[(geo-?blocked|not 24/7|offline|vip|backup|alt)\\]|\\((geo-?blocked|not 24/7|backup|alt)\\)");
+  private static final String NOTES = "(?:geo-?blocked|not 24/7|offline|vip|backup|alt)";
+  static final Pattern NOTE = Pattern.compile("(?i)[\\[(]" + NOTES + "(?:\\s*[;,]\\s*" + NOTES + ")*[\\])]");
   static final Pattern QUALITY = Pattern.compile("(?i)[\\s\\-|:]*[\\[(]?\\b(\\d{3,4})[pi]\\b(?:\\s?\\d\\d\\s?fps)?[\\])]?\\s*$"
       + "|(?:[\\s\\-|:]+|(?=[\\[(]))[\\[(]?\\b(8K|4K|UHD|FHD|HD|SD|HQ|LQ|RAW|HEVC|H\\.?26[45]|\\d\\dfps)[\\])]?\\s*$");
   static final Pattern PREFIX = Pattern.compile("^\\W{0,2}([A-Z]{2,3})\\s*[:|]\\W*(?=\\w)");
@@ -31,6 +32,7 @@ class Playlist {
   /** Links in the lists, exact repeats left out, and web pages that no video player can open. */
   int links, pages;
   private final Map<String, List<Channel>> byKey = new HashMap<>();
+  private final Map<String, Channel> byId = new HashMap<>();
 
   Playlist add(String address, String text) {
     if (text.startsWith("\uFEFF")) text = text.substring(1);
@@ -38,18 +40,18 @@ class Playlist {
     if (text.contains("#EXT-X-TARGETDURATION") || text.contains("#EXT-X-STREAM-INF")) {  // a stream itself, not a list of channels
       if (!address.startsWith("http")) return this;
       String s = address.replaceAll("[?#].*", "").replaceAll("^https?://", "");
-      put(s.length() > 40 ? s.substring(0, 40) + "…" : s, "", 0, "", address, headers);
+      put(s.length() > 40 ? s.substring(0, 40) + "…" : s, "", 0, "", "", address, headers);
       return this;
     }
     if (!text.contains("#EXTM3U") && !text.contains("#EXTINF")) return this;
-    String name = "", category = "", country = "", folder = "";
+    String name = "", category = "", country = "", feed = "", folder = "";
     for (String raw : text.split("\r?\n|\r")) {
       String line = raw.trim();
       if (line.isEmpty()) continue;
       if (line.startsWith("#EXTINF")) {
         int comma = line.indexOf(',', Math.max(line.lastIndexOf('"'), 0));
         name = comma >= 0 ? line.substring(comma + 1).trim() : "";
-        category = country = ""; headers = new HashMap<>();
+        category = country = feed = ""; headers = new HashMap<>();
         String id = "";
         Matcher m = ATTRIBUTE.matcher(line);
         while (m.find()) switch (m.group(1)) {
@@ -58,6 +60,7 @@ class Playlist {
           case "tvg-country": country = m.group(2).trim(); break;
           case "group-title": category = m.group(2).trim(); break;
         }
+        if (id.indexOf('@') > 0) feed = id;  // "channel@feed" names one exact feed, whatever the title says
         id = id.replaceAll("@.*", "");
         int dot = id.lastIndexOf('.');
         if (dot > 0 && id.length() - dot == 3) country = id.substring(dot + 1);
@@ -69,22 +72,22 @@ class Playlist {
         String url = null;
         try { url = line.matches("(?i)https?://.*") ? line : new URL(new URL(address), line).toString(); } catch (MalformedURLException e) { /* not a web stream */ }
         if (url != null && PAGE.matcher(url).matches()) pages++;
-        else if (url != null && url.startsWith("http")) named(name, category.isEmpty() ? folder : category, country, url, headers);
-        name = category = country = ""; headers = new HashMap<>();
+        else if (url != null && url.startsWith("http")) named(name, category.isEmpty() ? folder : category, country, feed, url, headers);
+        name = category = country = feed = ""; headers = new HashMap<>();
         if (channels.size() >= MAX) break;
       }
     }
     return this;
   }
 
-  private void named(String raw, String category, String country, String url, Map<String, String> headers) {
+  private void named(String raw, String category, String country, String feed, String url, Map<String, String> headers) {
     int[] height = {0};
     String name = clean(raw, height);
     Matcher p = PREFIX.matcher(name);
     if (p.find() && COUNTRIES.contains(p.group(1))) { country = p.group(1); name = name.substring(p.end()); }
     country = country.toUpperCase(Locale.US);
     if (country.equals("GB")) country = "UK"; else if (country.equals("USA")) country = "US"; else if (country.equals("CAN")) country = "CA";
-    put(name.isEmpty() ? "Channel " + (channels.size() + 1) : name, category, height[0], country, url, headers);
+    put(name.isEmpty() ? "Channel " + (channels.size() + 1) : name, category, height[0], country, feed, url, headers);
   }
 
   /** The name without picture-quality tags and notes; the quality goes in height[0]. */
@@ -102,15 +105,16 @@ class Playlist {
     switch (tag) { case "8K": return 4320; case "4K": case "UHD": return 2160; case "FHD": return 1080; case "HD": return 720; case "SD": return 480; default: return 0; }
   }
 
-  private void put(String name, String category, int height, String country, String url, Map<String, String> headers) {
+  private void put(String name, String category, int height, String country, String feed, String url, Map<String, String> headers) {
     String key = name.toLowerCase(Locale.US).replaceAll("[^\\p{L}\\p{M}\\p{N}+&]", "");
     if (key.isEmpty()) key = name;
     List<Channel> same = byKey.get(key);
     if (same == null) byKey.put(key, same = new ArrayList<>());
     // Different countries can have different channels with one name, so those stay apart.
-    Channel c = null;
-    for (Channel x : same) if (x.country.equals(country) || x.country.isEmpty() || country.isEmpty()) { c = x; break; }
+    Channel c = byId.get(feed);
+    if (c == null) for (Channel x : same) if (x.country.equals(country) || x.country.isEmpty() || country.isEmpty()) { c = x; break; }
     if (c == null) { c = new Channel(); c.name = name; c.group = MINE; c.order = channels.size(); same.add(c); channels.add(c); }
+    if (!feed.isEmpty()) byId.put(feed, c);
     if (c.country.isEmpty()) c.country = country;
     for (String g : category.split(";")) if (!g.trim().isEmpty()) c.categories.add(g.trim());
     for (Link l : c.links) if (l.url.equals(url)) { if (l.height == 0) l.height = height; return; }
