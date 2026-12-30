@@ -15,3 +15,6 @@ Your own playlists: add an address in Settings, or copy a file with
 
 A channel that appears more than once in your playlists shows once, with every copy as a link, best picture first.
 My links can be searched, sorted, and narrowed to one category.
+
+Settings has a link check: it reads the start of each of your links and hides channels with none that work.
+Pushing to `dev` only builds. Start "Screen check" by hand to run the app on an emulator and get pictures.

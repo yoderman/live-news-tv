@@ -2,6 +2,7 @@ package app.livenews.tv;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.text.TextUtils;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
@@ -29,6 +30,7 @@ class Channels {
     prefs = c.getSharedPreferences("news", Context.MODE_PRIVATE);
     try { use(read(c.getAssets().open("channels.json"))); } catch (Exception e) { throw new RuntimeException(e); }
     try { if (cache().exists()) useIfNewer(read(new FileInputStream(cache()))); } catch (Exception e) { cache().delete(); }
+    try { if (deadFile().exists()) dead.addAll(Arrays.asList(read(new FileInputStream(deadFile())).split("\n"))); } catch (IOException e) { /* check again */ }
     loadMine();
   }
   File cache() { return new File(context.getFilesDir(), "channels.json"); }
@@ -137,6 +139,19 @@ class Channels {
     sortMine();
   }
 
+  // What the last link check found. A link that plays after all comes back off the list.
+  final Set<String> dead = new HashSet<>();
+  private File deadFile() { return new File(context.getFilesDir(), "dead.txt"); }
+  void setDead(Set<String> urls) { dead.clear(); dead.addAll(urls); saveDead(); prefs.edit().putLong("linksChecked", System.currentTimeMillis()).apply(); }
+  private void saveDead() { write(deadFile(), TextUtils.join("\n", dead)); }
+  boolean gone(Channel c) {
+    if (dead.isEmpty()) return false;
+    for (Link l : c.links) if (!dead.contains(l.url)) return false;
+    return true;
+  }
+  int goneCount() { int n = 0; for (Channel c : mine) if (gone(c)) n++; return n; }
+  boolean showGone() { return prefs.getBoolean("showGone", false); }
+
   // Sorting and narrowing down My links.
   String search = "";
   int sort() { return prefs.getInt("sort", 0) % SORTS.length; }
@@ -162,8 +177,9 @@ class Channels {
     Map<String, Integer> r = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     Set<String> hide = set("hidden"), away = set("hiddenCategories");
     r.put("", 0);
+    boolean all = showGone();
     for (Channel c : mine) {
-      if (hide.contains(c.name)) continue;
+      if (hide.contains(c.name) || !all && gone(c)) continue;
       boolean any = false;
       for (String g : c.categories) if (!away.contains(g)) { any = true; Integer n = r.get(g); r.put(g, n == null ? 1 : n + 1); }
       if (any) r.put("", r.get("") + 1);
@@ -175,8 +191,9 @@ class Channels {
     Set<String> hide = set("hidden"), away = set("hiddenCategories");
     String category = search.isEmpty() ? category() : "";
     String[] words = search.toLowerCase(Locale.US).trim().split("\\s+");
+    boolean all = showGone();
     next: for (Channel c : mine) {
-      if (hide.contains(c.name) || away.containsAll(c.categories)) continue;
+      if (hide.contains(c.name) || away.containsAll(c.categories) || !all && gone(c)) continue;
       if (!category.isEmpty()) {
         boolean in = false;
         for (String g : c.categories) in |= g.equalsIgnoreCase(category);
@@ -228,7 +245,7 @@ class Channels {
   String chosen(Channel c) { return prefs.getString("chosen:" + c.name, null); }
   void choose(Channel c, Link l) { prefs.edit().putString("chosen:" + c.name, l.url).apply(); }
   boolean failedLately(Link l) { return System.currentTimeMillis() - prefs.getLong("failed:" + l.url, 0) < RETRY_AFTER; }
-  void worked(Channel c, Link l) { prefs.edit().putString("good:" + c.name, l.url).remove("failed:" + l.url).apply(); }
+  void worked(Channel c, Link l) { prefs.edit().putString("good:" + c.name, l.url).remove("failed:" + l.url).apply(); if (dead.remove(l.url)) saveDead(); }
   void failed(Link l) { prefs.edit().putLong("failed:" + l.url, System.currentTimeMillis()).apply(); }
 
   /** The viewer's own pick, then the last link that worked, then tested order; recent failures go last. */
@@ -236,7 +253,7 @@ class Channels {
     String chosen = chosen(c), good = prefs.getString("good:" + c.name, null);
     List<Link> r = new ArrayList<>(c.links);
     final Map<Link, Integer> score = new HashMap<>();
-    for (Link l : r) score.put(l, l.url.equals(chosen) ? 0 : failedLately(l) ? 3 : l.url.equals(good) ? 1 : 2);
+    for (Link l : r) score.put(l, l.url.equals(chosen) ? 0 : failedLately(l) || dead.contains(l.url) ? 3 : l.url.equals(good) ? 1 : 2);
     Collections.sort(r, (a, b) -> score.get(a) - score.get(b));
     return r;
   }

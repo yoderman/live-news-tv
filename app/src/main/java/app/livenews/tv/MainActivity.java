@@ -85,6 +85,24 @@ public class MainActivity extends Activity {
   }
   @Override protected void onStart() { super.onStart(); channels.loadMine(); refreshNow(); tune(now, null); if (screen == Screen.SETTINGS) info.setVisibility(View.GONE); }
   @Override protected void onStop() { super.onStop(); stopPlayer(); }
+  @Override protected void onDestroy() { if (check != null) check.stop(); super.onDestroy(); }
+
+  // ---- Corner window
+
+  boolean small() { return Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode(); }
+  /** Home was pressed: keep the video going in a corner. */
+  @Override protected void onUserLeaveHint() {
+    super.onUserLeaveHint();
+    if (Build.VERSION.SDK_INT < 26 || player == null || !channels.prefs.getBoolean("corner", true)
+        || !getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) return;
+    try { enterPictureInPictureMode(new android.app.PictureInPictureParams.Builder().setAspectRatio(new android.util.Rational(16, 9)).build()); }
+    catch (RuntimeException e) { /* turned off for this app in the box's settings: it just stops */ }
+  }
+  @Override public void onPictureInPictureModeChanged(boolean in, android.content.res.Configuration c) {
+    super.onPictureInPictureModeChanged(in, c);
+    if (in) { show(Screen.WATCH); ui.removeCallbacks(hideInfo); info.setVisibility(View.GONE); if (started) status.setVisibility(View.GONE); }
+    else if (player != null) watch();
+  }
 
   // ---- Views
 
@@ -391,7 +409,7 @@ public class MainActivity extends Activity {
     Link on = c == now && at < queue.size() ? queue.get(at) : null;
     View focus = null;
     for (final Link l : c.links) {
-      String note = l == on && started ? "playing" : channels.failedLately(l) ? "didn’t work" : l.height > 0 ? l.height + "p" : "not tried";
+      String note = l == on && started ? "playing" : channels.failedLately(l) || channels.dead.contains(l.url) ? "didn’t work" : l.height > 0 ? l.height + "p" : "not tried";
       if (l.url.equals(chosen)) note += ", your pick";
       TextView t = button(l.name + "   ·   " + note, BUTTON, l == on ? AMBER : LIGHT, () -> { channels.choose(c, l); tune(c, l); });
       list.addView(t, row(45, 6));
@@ -433,6 +451,22 @@ public class MainActivity extends Activity {
       });
     }
 
+    if (!channels.mine.isEmpty()) {
+      section(l, "Check My links", "Finds links that no longer work and hides channels with none left. Keep this app open while it runs; you can keep watching.");
+      LinearLayout r = new LinearLayout(this);
+      checkButton = button("", GROUP, LIGHT, this::toggleCheck); r.addView(checkButton, new LinearLayout.LayoutParams(-2, dp(45)));
+      int gone = channels.goneCount();
+      if (gone > 0 && check == null) {
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-2, dp(45)); sp.leftMargin = dp(10);
+        r.addView(button(channels.showGone() ? "Hide them again" : "Show them anyway", GROUP, LIGHT, () -> {
+          channels.prefs.edit().putBoolean("showGone", !channels.showGone()).apply(); openSettings(); checkButton.requestFocus();
+        }), sp);
+      }
+      l.addView(r);
+      checkNote = text("", 16, AMBER, false); checkNote.setPadding(dp(2), dp(6), 0, 0); l.addView(checkNote);
+      showCheck();
+    }
+
     section(l, "Hidden channels", null);
     List<String> hidden = new ArrayList<>(channels.set("hidden")); Collections.sort(hidden);
     if (hidden.isEmpty()) l.addView(text("None. Hold OK on a channel to hide it.", 17, SOFT, false));
@@ -454,8 +488,57 @@ public class MainActivity extends Activity {
     LinearLayout.LayoutParams q = new LinearLayout.LayoutParams(-2, dp(45)); q.leftMargin = dp(10);
     two.addView(button("Back to channels", GROUP, LIGHT, this::openPicker), q);
     l.addView(two);
+    if (Build.VERSION.SDK_INT >= 26 && getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+      section(l, "When you press Home", null);
+      final TextView[] b = new TextView[1];
+      b[0] = button(channels.prefs.getBoolean("corner", true) ? "Keep playing in a corner" : "Stop playing", GROUP, LIGHT, () -> {
+        boolean on = !channels.prefs.getBoolean("corner", true);
+        channels.prefs.edit().putBoolean("corner", on).apply(); b[0].setText(on ? "Keep playing in a corner" : "Stop playing");
+      });
+      l.addView(b[0], new LinearLayout.LayoutParams(-2, dp(45)));
+    }
     full.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1));
     address.requestFocus();
+  }
+  LinkCheck check;
+  TextView checkButton, checkNote;
+  void toggleCheck() {
+    if (check != null) { check.stop(); check = null; showCheck(); return; }
+    if (!online()) { checkNote.setText("No internet connection."); return; }
+    List<Link> all = new ArrayList<>();
+    for (Channel c : channels.mine) all.addAll(c.links);
+    final LinkCheck k = check = new LinkCheck(all, UA);
+    new Thread(() -> {
+      final Set<String> dead = k.run();
+      ui.post(() -> {
+        if (isDestroyed() || check != k) return;
+        check = null;
+        String say;
+        if (dead == null) say = "";
+        else if (!online() || k.good.get() == 0) say = "The connection dropped during the check, so nothing was changed.";
+        else {
+          channels.setDead(dead);
+          int gone = channels.goneCount();
+          say = String.format(Locale.US, "Checked %,d links: %,d work. %,d channels had none left%s.", k.total, k.good.get(), gone, gone > 0 && !channels.showGone() ? " and are hidden" : "");
+        }
+        if (screen == Screen.SETTINGS) { boolean on = checkButton.isFocused(); openSettings(); if (on) checkButton.requestFocus(); checkNote.setText(say); }
+        else if (!say.isEmpty() && !small()) Toast.makeText(this, say, Toast.LENGTH_LONG).show();
+      });
+    }).start();
+    showCheck();
+    ui.post(new Runnable() { @Override public void run() { if (check == k) { showCheck(); ui.postDelayed(this, 1000); } } });
+  }
+  void showCheck() {
+    if (screen != Screen.SETTINGS || checkButton == null) return;
+    LinkCheck k = check;
+    checkButton.setText(k == null ? "Check links now" : "Stop");
+    if (k != null) checkNote.setText(k.again ? String.format(Locale.US, "Trying %,d failed links once more: %,d done.", k.retrying, k.done.get())
+        : String.format(Locale.US, "%,d of %,d checked, %,d work.", k.done.get(), k.total, k.good.get()));
+    else {
+      int gone = channels.goneCount(); long when = channels.prefs.getLong("linksChecked", 0);
+      checkNote.setText(when == 0 ? "" : "Last checked " + DateFormat.getMediumDateFormat(this).format(new Date(when))
+          + String.format(Locale.US, ". %,d channels with no working links are %s.", gone, channels.showGone() ? "showing" : "hidden"));
+    }
   }
   void section(LinearLayout l, String title, String body) {
     TextView t = text(title, 20, LIGHT, true); t.setPadding(0, dp(14), 0, dp(4)); l.addView(t);
@@ -527,7 +610,7 @@ public class MainActivity extends Activity {
   }
   void watch() { show(Screen.WATCH); root.requestFocus(); showInfo(); }
   void showInfo() {
-    if (screen != Screen.WATCH || now == null) return;
+    if (screen != Screen.WATCH || now == null || small()) return;
     List<Channel> l = channels.visible(group);
     int i = l.indexOf(now);
     infoNumber.setText(i < 0 ? "" : String.valueOf(i + 1));
@@ -577,6 +660,9 @@ public class MainActivity extends Activity {
         started = true; playingSince = SystemClock.elapsedRealtime();
         status.setVisibility(View.GONE); channels.worked(now, l);
       }
+      @Override public void onPlayWhenReadyChanged(boolean play, int why) {  // another app started playing something
+        if (p == player && !play && why == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS && small()) finish();
+      }
       @Override public void onPlayerError(PlaybackException e) {
         if (p != player) return;
         if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && !retriedLive) {
@@ -625,6 +711,7 @@ public class MainActivity extends Activity {
   }
   void fail() {
     status.setVisibility(View.GONE);
+    if (small()) { Toast.makeText(this, now.name + " stopped playing", Toast.LENGTH_LONG).show(); finish(); return; }
     if (screen == Screen.SETTINGS) return;
     final Channel c = now; boolean net = online();
     full.removeAllViews(); full.setGravity(Gravity.CENTER_VERTICAL); full.setPadding(dp(132), 0, dp(60), 0);
