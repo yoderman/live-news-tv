@@ -623,7 +623,7 @@ public class MainActivity extends Activity {
   void focusChannel(Channel c) {
     if (group.equals(Channels.FAVORITES)) {
       int t = tiles.indexOf(c), g = guided.indexOf(c);
-      if (t >= 0) focusTile(t); else if (g >= 0) focusRow(g); else focusTop();
+      if (t >= 0) focusTile(t); else if (guided.isEmpty()) focusTop(); else focusRow(Math.max(0, g));  // not the channel row: Back leaves the app from there
     } else focusRow(Math.max(0, listed.indexOf(c)));
   }
   void focusRow(int i) {

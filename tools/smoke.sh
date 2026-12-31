@@ -21,7 +21,7 @@ key $OK; shot 09-moving
 key $U $U; shot 10-moved
 key $OK; shot 11-move-done
 hold; shot 12-menu-with-reset; key BACK
-key BACK BACK; key $U; shot 13-top-bar
+key BACK; key $U; shot 13-top-bar
 key $R; sleep 1; shot 14-news
 key $D $R; key $OK; shot 15-news-one-kind
 key $D $D; shot 16-news-list
@@ -32,9 +32,9 @@ key $R; sleep 1; shot 20-all
 key $R; key $OK; sleep 2; adb shell input text "news"; sleep 1; key BACK; key $D; key $OK; sleep 1; shot 21-results
 key $U $U $R; shot 22-bar-right
 key $R $R $OK; sleep 1; shot 23-settings
-key BACK; sleep 1; key BACK BACK; key $D; key $OK; sleep 12; shot 24-tuned
+key BACK; sleep 1; key BACK; key $D; key $OK; sleep 12; shot 24-tuned
 key $R; sleep 1; shot 25-info
-key BACK BACK BACK BACK; sleep 2; adb shell dumpsys window | grep -m1 mCurrentFocus > shots/after-back.txt
+key BACK; shot 25b-back-opens-guide; key BACK; shot 25c-back-to-tiles; key BACK; sleep 2; adb shell dumpsys window | grep -m1 mCurrentFocus > shots/after-back.txt
 adb shell am start -W -n $P/.MainActivity; sleep 12; key $OK; sleep 1; shot 26-reopened
 adb logcat -d > shots/log.txt
 grep -A25 'FATAL EXCEPTION' shots/log.txt > shots/crash.txt; tail -c 300000 shots/log.txt > shots/l; mv shots/l shots/log.txt
