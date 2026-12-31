@@ -1,0 +1,31 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+<set name="favorites">
+<string>MLB</string>
+<string>Top Gear</string>
+<string>The Twilight Zone</string>
+<string>PBS Nature</string>
+<string>BBC News North America</string>
+<string>MythBusters</string>
+<string>Survivor</string>
+<string>Smithsonian Channel Selects</string>
+<string>Yu-Gi-Oh!</string>
+<string>PGA Tour</string>
+<string>CBS Sports</string>
+<string>BBC Earth US</string>
+<string>Broad City</string>
+<string>PBS America</string>
+<string>One Golf</string>
+<string>i24NEWS English World</string>
+<string>Newsmax TV</string>
+<string>Sci Fi</string>
+<string>PBS</string>
+<string>Channel Seven</string>
+<string>Channel Eight</string>
+<string>Channel Nine</string>
+<string>Channel Ten</string>
+<string>CBS News 24/7</string>
+</set>
+<string name="playlists">[&quot;https://example.com/test.m3u&quot;]</string>
+<string name="view">Favorites</string>
+</map>

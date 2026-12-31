@@ -1,0 +1,47 @@
+#EXTM3U
+#EXTINF:-1 group-title="Test",MLB
+https://jmp2.uk/plu-5e66968a70f34c0007d050be.m3u8
+#EXTINF:-1 group-title="Test",Top Gear
+https://jmp2.uk/plu-636adc255bcf470007d6e0e2.m3u8
+#EXTINF:-1 group-title="Test",The Twilight Zone
+https://jmp2.uk/plu-67352ed93a61d4000881f9fa.m3u8
+#EXTINF:-1 group-title="Test",PBS Nature
+https://jmp2.uk/plu-640a64bd73e013000893d4e0.m3u8
+#EXTINF:-1 group-title="Test",BBC News North America
+https://jmp2.uk/plu-65d92a8c8b24c80008e285c0.m3u8
+#EXTINF:-1 group-title="Test",MythBusters
+https://jmp2.uk/plu-66e0b4866ad04d0008fff4d8.m3u8
+#EXTINF:-1 group-title="Test",Survivor
+https://jmp2.uk/plu-5f21e7b24744c60007c1f6fc.m3u8
+#EXTINF:-1 group-title="Test",Smithsonian Channel Selects
+https://jmp2.uk/plu-5f21ea08007a49000762d349.m3u8
+#EXTINF:-1 group-title="Test",Yu-Gi-Oh!
+https://jmp2.uk/plu-5f4ec10ed9636f00089b8c89.m3u8
+#EXTINF:-1 group-title="Test",PGA Tour
+https://jmp2.uk/plu-5de94dacb394a300099fa22a.m3u8
+#EXTINF:-1 group-title="Test",CBS Sports
+https://jmp2.uk/plu-5e9f2c05172a0f0007db4786.m3u8
+#EXTINF:-1 group-title="Test",BBC Earth US
+https://jmp2.uk/plu-656535fc2c46f30008870fae.m3u8
+#EXTINF:-1 group-title="Test",Broad City
+https://jmp2.uk/plu-65cba7b1ec452d0008acbed8.m3u8
+#EXTINF:-1 group-title="Test",PBS America
+https://example.com/0.m3u8
+#EXTINF:-1 group-title="Test",One Golf
+https://example.com/1.m3u8
+#EXTINF:-1 group-title="Test",i24NEWS English World
+https://example.com/2.m3u8
+#EXTINF:-1 group-title="Test",Newsmax TV
+https://example.com/3.m3u8
+#EXTINF:-1 group-title="Test",Sci Fi
+https://example.com/4.m3u8
+#EXTINF:-1 group-title="Test",PBS
+https://example.com/5.m3u8
+#EXTINF:-1 group-title="Test",Channel Seven
+https://example.com/6.m3u8
+#EXTINF:-1 group-title="Test",Channel Eight
+https://example.com/7.m3u8
+#EXTINF:-1 group-title="Test",Channel Nine
+https://example.com/8.m3u8
+#EXTINF:-1 group-title="Test",Channel Ten
+https://example.com/9.m3u8

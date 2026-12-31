@@ -1,0 +1,24 @@
+name: TV guide
+on:
+  schedule:
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['tools/guide.py', '.github/workflows/guide.yml']
+permissions:
+  contents: write
+concurrency: guide
+jobs:
+  guide:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 tools/guide.py guide.txt.gz
+      - name: Put it where the app looks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view guide >/dev/null 2>&1 || gh release create guide --prerelease --latest=false --title "TV guide data" --notes "Listings for the app, replaced every few hours. Not an app download."
+          gh release upload guide guide.txt.gz --clobber

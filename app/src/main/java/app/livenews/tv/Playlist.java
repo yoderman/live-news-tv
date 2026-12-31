@@ -9,9 +9,10 @@ import java.util.regex.*;
 class Playlist {
   static class Link { String url, name; int height; final Map<String, String> headers = new HashMap<>(); }
   static class Channel {
-    String name, group, about, country = ""; int order;
+    String name, group, about, country = "", logo = ""; int order;
     final List<Link> links = new ArrayList<>();
     final Set<String> categories = new LinkedHashSet<>();
+    void logo(String s) { if (logo.isEmpty()) logo = s; }
     int height() { int h = 0; for (Link l : links) h = Math.max(h, l.height); return h; }
   }
 
@@ -44,18 +45,19 @@ class Playlist {
       return this;
     }
     if (!text.contains("#EXTM3U") && !text.contains("#EXTINF")) return this;
-    String name = "", category = "", country = "", feed = "", folder = "";
+    String name = "", category = "", country = "", feed = "", folder = "", logo = "";
     for (String raw : text.split("\r?\n|\r")) {
       String line = raw.trim();
       if (line.isEmpty()) continue;
       if (line.startsWith("#EXTINF")) {
         int comma = line.indexOf(',', Math.max(line.lastIndexOf('"'), 0));
         name = comma >= 0 ? line.substring(comma + 1).trim() : "";
-        category = country = feed = ""; headers = new HashMap<>();
+        category = country = feed = logo = ""; headers = new HashMap<>();
         String id = "";
         Matcher m = ATTRIBUTE.matcher(line);
         while (m.find()) switch (m.group(1)) {
           case "tvg-name": if (name.isEmpty()) name = m.group(2).trim(); break;
+          case "tvg-logo": logo = m.group(2).trim(); break;
           case "tvg-id": id = m.group(2).trim(); break;
           case "tvg-country": country = m.group(2).trim(); break;
           case "group-title": category = m.group(2).trim(); break;
@@ -72,22 +74,22 @@ class Playlist {
         String url = null;
         try { url = line.matches("(?i)https?://.*") ? line : new URL(new URL(address), line).toString(); } catch (MalformedURLException e) { /* not a web stream */ }
         if (url != null && PAGE.matcher(url).matches()) pages++;
-        else if (url != null && url.startsWith("http")) named(name, category.isEmpty() ? folder : category, country, feed, url, headers);
-        name = category = country = feed = ""; headers = new HashMap<>();
+        else if (url != null && url.startsWith("http")) named(name, category.isEmpty() ? folder : category, country, feed, url, headers).logo(logo);
+        name = category = country = feed = logo = ""; headers = new HashMap<>();
         if (channels.size() >= MAX) break;
       }
     }
     return this;
   }
 
-  private void named(String raw, String category, String country, String feed, String url, Map<String, String> headers) {
+  private Channel named(String raw, String category, String country, String feed, String url, Map<String, String> headers) {
     int[] height = {0};
     String name = clean(raw, height);
     Matcher p = PREFIX.matcher(name);
     if (p.find() && COUNTRIES.contains(p.group(1))) { country = p.group(1); name = name.substring(p.end()); }
     country = country.toUpperCase(Locale.US);
     if (country.equals("GB")) country = "UK"; else if (country.equals("USA")) country = "US"; else if (country.equals("CAN")) country = "CA";
-    put(name.isEmpty() ? "Channel " + (channels.size() + 1) : name, category, height[0], country, feed, url, headers);
+    return put(name.isEmpty() ? "Channel " + (channels.size() + 1) : name, category, height[0], country, feed, url, headers);
   }
 
   /** The name without picture-quality tags and notes; the quality goes in height[0]. */
@@ -105,7 +107,7 @@ class Playlist {
     switch (tag) { case "8K": return 4320; case "4K": case "UHD": return 2160; case "FHD": return 1080; case "HD": return 720; case "SD": return 480; default: return 0; }
   }
 
-  private void put(String name, String category, int height, String country, String feed, String url, Map<String, String> headers) {
+  private Channel put(String name, String category, int height, String country, String feed, String url, Map<String, String> headers) {
     String key = name.toLowerCase(Locale.US).replaceAll("[^\\p{L}\\p{M}\\p{N}+&]", "");
     if (key.isEmpty()) key = name;
     List<Channel> same = byKey.get(key);
@@ -117,9 +119,10 @@ class Playlist {
     if (!feed.isEmpty()) byId.put(feed, c);
     if (c.country.isEmpty()) c.country = country;
     for (String g : category.split(";")) if (!g.trim().isEmpty()) c.categories.add(g.trim());
-    for (Link l : c.links) if (l.url.equals(url)) { if (l.height == 0) l.height = height; return; }
+    for (Link l : c.links) if (l.url.equals(url)) { if (l.height == 0) l.height = height; return c; }
     Link l = new Link(); l.url = url; l.height = height; l.headers.putAll(headers);
     c.links.add(l); links++;
+    return c;
   }
 
   /** Best picture first within each channel, and a different name for each channel. */

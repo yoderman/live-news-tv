@@ -1,36 +1,41 @@
 #!/bin/bash
 # Drives the app on an Android TV emulator with remote keys and saves a picture of each screen.
 P=app.livenews.tv; mkdir -p shots
-shot() { adb exec-out screencap -p > "shots/$1.png"; adb shell dumpsys window | grep -m1 mCurrentFocus; }
+shot() { adb exec-out screencap -p > "shots/$1.png"; }
 key() { for k in "$@"; do adb shell input keyevent "$k"; sleep 1; done; }
+D=DPAD_DOWN U=DPAD_UP L=DPAD_LEFT R=DPAD_RIGHT OK=DPAD_CENTER
+hold() { adb shell input keyevent --longpress DPAD_CENTER; sleep 2; }
 adb install -r LiveNews.apk
+adb push tools/smoke-prefs.xml /data/local/tmp/p.xml; adb push tools/smoke.m3u /data/local/tmp/l.m3u; adb shell chmod 644 /data/local/tmp/p.xml /data/local/tmp/l.m3u
+adb shell "run-as $P mkdir -p shared_prefs files; run-as $P cp /data/local/tmp/p.xml shared_prefs/news.xml; run-as $P cp /data/local/tmp/l.m3u files/list-2ed99894.m3u"
 adb logcat -c
-adb shell am start -W -n $P/.MainActivity; sleep 15; shot 01-watch
-key DPAD_CENTER; sleep 1; shot 02-ok-opens-list
-key BACK; sleep 1; shot 03-back-to-video
-key DPAD_LEFT; sleep 1; shot 04-left-opens-list-again
-key DPAD_RIGHT; sleep 1; key BACK; sleep 1; shot 05-back-opens-list
-key DPAD_LEFT DPAD_DOWN; sleep 1; shot 06-next-group
-key DPAD_RIGHT; key DPAD_LEFT DPAD_UP DPAD_RIGHT DPAD_DOWN; shot 07-second-row
-adb shell input keyevent --longpress DPAD_CENTER; sleep 2; shot 08-menu
-key DPAD_CENTER; sleep 1; shot 09-links
-key BACK; sleep 1; key DPAD_CENTER; sleep 12; shot 10-tuned
-key DPAD_DOWN; sleep 2; shot 11-channel-down
-adb shell am start -n $P/.MainActivity -a android.intent.action.VIEW -d "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"; sleep 3; shot 12-settings
-key DPAD_CENTER; sleep 8; shot 13-added
-key BACK; sleep 1; key DPAD_LEFT DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN; shot 14-my-links
-key DPAD_CENTER; sleep 1; shot 15-first-row
-key DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN; shot 16-ten-down
-key BACK; sleep 1; key DPAD_CENTER; sleep 1; key DPAD_LEFT DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_CENTER; sleep 1
-key DPAD_UP; shot 17-tools
-key DPAD_RIGHT DPAD_CENTER; sleep 1; shot 18-filter
-key DPAD_DOWN DPAD_DOWN DPAD_DOWN; adb shell input keyevent --longpress DPAD_CENTER; sleep 2; shot 19-category-hidden
-key DPAD_DOWN DPAD_DOWN DPAD_CENTER; sleep 1; shot 20-one-category
-key DPAD_UP DPAD_CENTER; sleep 2; adb shell input text "news"; sleep 1; shot 21-search
-adb shell input keyevent BACK; sleep 1; key DPAD_DOWN DPAD_CENTER; sleep 1; shot 22-results
-key DPAD_CENTER; sleep 12; shot 23-playing
-key DPAD_CENTER; sleep 1; shot 24-list-again
-adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity; sleep 10; key DPAD_CENTER; sleep 1; shot 25-reopened
+adb shell am start -W -n $P/.MainActivity; sleep 25; shot 01-watch
+key $OK; sleep 2; shot 02-guide
+key BACK; shot 03-back-to-tiles
+key $R $R; shot 04-tile-right
+key $D; shot 05-guide-top
+key $D $D $D $D $D $D $D; shot 06-further-down
+key BACK; shot 07-back-to-top
+key $D $D; hold; shot 08-menu
+key $OK; shot 09-moving
+key $U $U; shot 10-moved
+key $OK; shot 11-move-done
+hold; shot 12-menu-with-reset; key BACK
+key BACK BACK; key $U; shot 13-top-bar
+key $R; sleep 1; shot 14-news
+key $D $R; key $OK; shot 15-news-one-kind
+key $D $D; shot 16-news-list
+key BACK; shot 17-news-back-top
+key BACK; shot 18-back-to-favorites
+key $U $R $R; sleep 1; shot 19-my-links
+key $R; sleep 1; shot 20-all
+key $R; key $OK; sleep 2; adb shell input text "news"; sleep 1; key BACK; key $D; key $OK; sleep 1; shot 21-results
+key $U $U $R; shot 22-bar-right
+key $R $R $OK; sleep 1; shot 23-settings
+key BACK; sleep 1; key BACK BACK; key $D; key $OK; sleep 12; shot 24-tuned
+key $R; sleep 1; shot 25-info
+key BACK BACK BACK BACK; sleep 2; adb shell dumpsys window | grep -m1 mCurrentFocus > shots/after-back.txt
+adb shell am start -W -n $P/.MainActivity; sleep 12; key $OK; sleep 1; shot 26-reopened
 adb logcat -d > shots/log.txt
 grep -A25 'FATAL EXCEPTION' shots/log.txt > shots/crash.txt; tail -c 300000 shots/log.txt > shots/l; mv shots/l shots/log.txt
 exit 0

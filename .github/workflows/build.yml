@@ -2,7 +2,7 @@ name: Build
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md']
+    paths-ignore: ['**.md', 'tools/**', '.github/workflows/guide.yml', '.github/workflows/check.yml']
 permissions:
   contents: write
 jobs:
@@ -17,11 +17,12 @@ jobs:
         with: { gradle-version: '8.10.2' }
       - run: |
           gradle --no-daemon :app:assembleDebug :linktest:assembleDebug -PbuildNumber=${{ github.run_number }}
-          cp app/build/outputs/apk/debug/app-debug.apk LiveNews.apk
+          cp app/build/outputs/apk/debug/app-debug.apk LiveTV.apk
+          cp LiveTV.apk LiveNews.apk
           cp linktest/build/outputs/apk/debug/linktest-debug.apk LiveNewsTest.apk
       - name: Publish a release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v$GITHUB_RUN_NUMBER" LiveNews.apk LiveNewsTest.apk --latest --target "$GITHUB_SHA" \
-            --title "Live News $GITHUB_RUN_NUMBER" --notes "LiveNews.apk is the app. LiveNewsTest.apk checks every link."
+          gh release create "v$GITHUB_RUN_NUMBER" LiveTV.apk LiveNews.apk LiveNewsTest.apk --latest --target "$GITHUB_SHA" \
+            --title "Live TV $GITHUB_RUN_NUMBER" --notes "LiveTV.apk is the app (LiveNews.apk is the same file, for old links). LiveNewsTest.apk checks every link."

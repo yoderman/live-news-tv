@@ -4,7 +4,7 @@
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-feature android:name="android.software.leanback" android:required="false"/>
   <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
-  <application android:label="Live News" android:icon="@drawable/icon" android:banner="@drawable/banner"
+  <application android:label="Live TV" android:icon="@drawable/icon" android:banner="@drawable/banner"
       android:usesCleartextTraffic="true" android:theme="@style/News">
     <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="landscape" android:launchMode="singleTask" android:supportsPictureInPicture="true" android:resizeableActivity="true"
         android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout">
