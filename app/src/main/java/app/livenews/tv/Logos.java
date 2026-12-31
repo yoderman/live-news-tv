@@ -72,17 +72,18 @@ class Logos {
   private static Logo judge(Bitmap b) {
     int w = b.getWidth(), h = b.getHeight(), left = w, top = h, right = -1, bottom = -1;
     int[] p = new int[w * h]; b.getPixels(p, 0, w, 0, 0, w, h);
-    long light = 0, seen = 0;
+    long seen = 0, pale = 0, dim = 0;
     for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
       int c = p[y * w + x];
       if (Color.alpha(c) < 100) continue;
       left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
-      light += (Color.red(c) * 30 + Color.green(c) * 59 + Color.blue(c) * 11) / 100; seen++;
+      int light = (Color.red(c) * 30 + Color.green(c) * 59 + Color.blue(c) * 11) / 100;
+      seen++; if (light > 200) pale++; else if (light < 60) dim++;
     }
     if (seen < 20) throw new IllegalArgumentException("blank");
     Logo l = new Logo();
     boolean solid = seen > 0.98 * w * h;
-    l.plate = solid ? p[0] | 0xFF000000 : light / seen > 165 ? DARK : CREAM;
+    l.plate = solid ? p[0] | 0xFF000000 : pale > 0.12 * seen && pale > dim ? DARK : CREAM;
     l.picture = solid ? b : Bitmap.createBitmap(b, left, top, right - left + 1, bottom - top + 1);
     return l;
   }
