@@ -1,0 +1,1 @@
+  mCurrentFocus=Window{93a9dda u0 app.livenews.tv/app.livenews.tv.MainActivity}
